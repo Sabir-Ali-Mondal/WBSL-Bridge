@@ -1,7 +1,10 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  allowedDevOrigins: [
+    "sam.tailda5b56.ts.net",
+  ],
+  // ... keep any existing configuration here unchanged ...
 };
 
 export default nextConfig;

@@ -1,0 +1,231 @@
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="1050" viewBox="0 0 1100 1050">
+  <defs>
+    <style>
+      text { font-family: Arial, Helvetica, sans-serif; }
+      .white { fill:#ffffff; }
+      .muted { fill:#929292; }
+      .green { fill:#27d69a; }
+      .red { fill:#ff6666; }
+      .yellow { fill:#f5c451; }
+      .blue { fill:#65a8ff; }
+      .subheading { fill:#b0b0b0; font-size:12px; font-weight:600; }
+      .card { fill:#090909; stroke:#292929; stroke-width:1; }
+      .line { stroke:#292929; stroke-width:1; }
+    </style>
+  </defs>
+
+  <rect width="1100" height="1050" fill="#000000"/>
+
+  <!-- HEADER -->
+  <text x="55" y="57" class="white" font-size="32" font-weight="700">WBSL Bridge</text>
+  <text x="55" y="84" class="muted" font-size="13" letter-spacing="2">
+    SIGN LANGUAGE RECOGNITION PERFORMANCE REPORT
+  </text>
+
+  <text x="1045" y="39" text-anchor="end" class="green"
+        font-size="11" font-weight="700">LIVE TEST ASSESSMENT</text>
+  <text x="1045" y="60" text-anchor="end" class="white"
+        font-size="14" font-weight="700">29 NOVEMBER 2026</text>
+  <text x="1045" y="78" text-anchor="end" class="muted" font-size="10">
+    TESTED BY: SABIR ALI MONDAL
+  </text>
+  <text x="1045" y="96" text-anchor="end" class="muted" font-size="10">
+    20:22:16 – 20:51:19 IST · APPROX. 29 MINUTES
+  </text>
+
+  <line x1="55" y1="112" x2="1045" y2="112" class="line"/>
+
+  <!-- MAIN COVERAGE -->
+  <rect x="55" y="135" width="990" height="225" class="card"/>
+
+  <text x="80" y="170" class="muted" font-size="12" font-weight="700"
+        letter-spacing="1.5">OBSERVED VOCABULARY COVERAGE</text>
+
+  <circle cx="195" cy="267" r="72" fill="none"
+          stroke="#292929" stroke-width="15"/>
+  <circle cx="195" cy="267" r="72" fill="none"
+          stroke="#27d69a" stroke-width="15"
+          stroke-dasharray="422.6 452.4"
+          stroke-linecap="butt"
+          transform="rotate(-90 195 267)"/>
+
+  <text x="195" y="270" text-anchor="middle" class="white"
+        font-size="29" font-weight="700">93.44%</text>
+  <text x="195" y="293" text-anchor="middle" class="muted"
+        font-size="10">RECOGNITION</text>
+
+  <line x1="325" y1="190" x2="325" y2="325" class="line"/>
+
+  <text x="365" y="240" class="green" font-size="43" font-weight="700">57</text>
+  <text x="365" y="263" class="muted" font-size="12">SUCCESSFULLY RECOGNISED</text>
+
+  <text x="365" y="317" class="red" font-size="33" font-weight="700">04</text>
+  <text x="420" y="317" class="muted" font-size="12">UNRESOLVED CLASSES</text>
+
+  <line x1="625" y1="190" x2="625" y2="325" class="line"/>
+
+  <text x="665" y="233" class="white" font-size="30" font-weight="700">61</text>
+  <text x="665" y="254" class="muted" font-size="12">TOTAL VOCABULARY</text>
+
+  <text x="855" y="233" class="white" font-size="30" font-weight="700">6.56%</text>
+  <text x="855" y="254" class="muted" font-size="12">UNRECOGNISED</text>
+
+  <text x="665" y="310" class="muted" font-size="11">
+    57 / 61 CLASSES RECOGNISED AT LEAST ONCE
+  </text>
+
+  <!-- VOCABULARY DISTRIBUTION -->
+  <rect x="55" y="385" width="480" height="185" class="card"/>
+  <text x="80" y="419" class="subheading">01 / VOCABULARY DISTRIBUTION</text>
+  <text x="80" y="453" class="white" font-size="13">Recognition coverage</text>
+
+  <rect x="80" y="474" width="420" height="19" fill="#262626"/>
+  <rect x="80" y="474" width="392.45" height="19" fill="#27d69a"/>
+  <rect x="472.45" y="474" width="27.55" height="19" fill="#ff6666"/>
+
+  <text x="80" y="520" class="green" font-size="14" font-weight="700">93.44%</text>
+  <text x="500" y="520" text-anchor="end" class="red" font-size="14"
+        font-weight="700">6.56%</text>
+
+  <text x="80" y="548" class="muted" font-size="11">Successful: 57 classes</text>
+  <text x="500" y="548" text-anchor="end" class="muted" font-size="11">
+    Unsuccessful: 4 classes
+  </text>
+
+  <!-- FIRST ATTEMPT -->
+  <rect x="555" y="385" width="490" height="185" class="card"/>
+  <text x="580" y="419" class="subheading">02 / RECOGNITION RELIABILITY</text>
+  <text x="580" y="453" class="white" font-size="13">
+    First-attempt recognition estimate
+  </text>
+
+  <rect x="580" y="474" width="420" height="15" fill="#252525"/>
+  <rect x="580" y="474" width="96.4" height="15" fill="#65a8ff"/>
+
+  <text x="580" y="523" class="blue" font-size="25" font-weight="700">~23%</text>
+  <text x="680" y="521" class="muted" font-size="12">
+    14 / 61 (approximate estimate)
+  </text>
+
+  <text x="580" y="550" class="muted" font-size="10">
+    Based on log interpretation; independently unverified.
+  </text>
+
+  <!-- RUNTIME -->
+  <rect x="55" y="595" width="480" height="220" class="card"/>
+  <text x="80" y="629" class="subheading">03 / RUNTIME PERFORMANCE</text>
+
+  <text x="80" y="667" class="white" font-size="13">
+    Recognition processing time
+  </text>
+  <text x="500" y="667" text-anchor="end" class="green"
+        font-size="14" font-weight="700">38–367 ms</text>
+
+  <line x1="80" y1="692" x2="500" y2="692"
+        stroke="#282828" stroke-width="10"/>
+  <line x1="120" y1="692" x2="465" y2="692"
+        stroke="#27d69a" stroke-width="10"/>
+  <circle cx="120" cy="692" r="6" fill="#27d69a"/>
+  <circle cx="465" cy="692" r="6" fill="#27d69a"/>
+
+  <text x="80" y="718" class="muted" font-size="10">0 ms</text>
+  <text x="500" y="718" text-anchor="end" class="muted" font-size="10">400 ms</text>
+
+  <text x="80" y="757" class="white" font-size="13">
+    Observed processing FPS
+  </text>
+  <text x="500" y="757" text-anchor="end" class="blue"
+        font-size="14" font-weight="700">1.2–18.1 FPS</text>
+
+  <rect x="80" y="777" width="420" height="9" fill="#252525"/>
+  <rect x="105.2" y="777" width="353" height="9" fill="#65a8ff"/>
+
+  <!-- BORDERLINE SIGNS -->
+  <rect x="555" y="595" width="490" height="220" class="card"/>
+  <text x="580" y="629" class="subheading">
+    04 / BORDERLINE SUCCESSFUL SIGNS
+  </text>
+  <text x="580" y="661" class="muted" font-size="11">
+    Lowest observed successful confidence examples
+  </text>
+
+  <text x="580" y="699" class="white" font-size="13">SPARROW</text>
+  <rect x="700" y="683" width="260" height="14" fill="#252525"/>
+  <rect x="700" y="683" width="106.6" height="14" fill="#f5c451"/>
+  <text x="1005" y="696" text-anchor="end" class="yellow"
+        font-size="13" font-weight="700">41%</text>
+
+  <text x="580" y="737" class="white" font-size="13">STILL</text>
+  <rect x="700" y="721" width="260" height="14" fill="#252525"/>
+  <rect x="700" y="721" width="127.4" height="14" fill="#f5c451"/>
+  <text x="1005" y="734" text-anchor="end" class="yellow"
+        font-size="13" font-weight="700">49%</text>
+
+  <text x="580" y="775" class="muted" font-size="11">
+    Eventually recognised; not counted as failures.
+  </text>
+
+  <!-- TECHNICAL OBSERVATIONS -->
+  <rect x="55" y="840" width="600" height="145" class="card"/>
+  <text x="80" y="873" class="subheading">
+    05 / KEY TECHNICAL OBSERVATIONS
+  </text>
+
+  <circle cx="86" cy="903" r="3" fill="#27d69a"/>
+  <text x="100" y="907" class="white" font-size="12">
+    Hybrid DL + DTW contributes to final recognition.
+  </text>
+
+  <circle cx="86" cy="930" r="3" fill="#65a8ff"/>
+  <text x="100" y="934" class="white" font-size="12">
+    Some correct DL candidates are overridden by consensus.
+  </text>
+
+  <circle cx="86" cy="957" r="3" fill="#f5c451"/>
+  <text x="100" y="961" class="white" font-size="12">
+    Short sequences and missing-hand frames affect reliability.
+  </text>
+
+  <!-- UNRESOLVED CLASSES -->
+  <rect x="675" y="840" width="370" height="145" class="card"/>
+  <text x="700" y="873" class="subheading">
+    06 / UNRESOLVED CLASSES
+  </text>
+
+  <text x="700" y="925" class="red"
+        font-size="36" font-weight="700">04</text>
+
+  <text x="765" y="910" class="white" font-size="13">
+    Failed recognition
+  </text>
+
+  <text x="765" y="933" class="muted" font-size="11">
+    BUSY · CARROT
+  </text>
+
+  <text x="765" y="951" class="muted" font-size="11">
+    CROCODILE · TIGER
+  </text>
+
+  <text x="700" y="973" class="muted" font-size="10">
+    No correct prediction during recorded attempts.
+  </text>
+
+  <!-- FOOTER -->
+  <line x1="55" y1="1008" x2="1045" y2="1008" class="line"/>
+
+  <text x="55" y="1030" class="muted" font-size="10">
+    WBSL BRIDGE · TEST CONDUCTED BY SABIR ALI MONDAL
+  </text>
+
+  <text x="1045" y="1030" text-anchor="end" class="green"
+        font-size="10" font-weight="700">
+    57 / 61 · 93.44% OBSERVED COVERAGE
+  </text>
+
+  <text x="550" y="1045" text-anchor="middle"
+        fill="#666666" font-size="9">
+    Vocabulary coverage after retries is not formal model accuracy. Runtime values are observed log ranges.
+  </text>
+</svg>
