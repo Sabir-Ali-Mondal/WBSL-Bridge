@@ -55,6 +55,7 @@ async function fetchContinuousSequence(glosses: string[]): Promise<ReplaySequenc
       return [gloss, data] as const;
     }),
   );
+
   const replayByGloss = new Map(entries);
   const frames: number[][][] = [];
   const poses: PosePoint[][] = [];
@@ -66,7 +67,6 @@ async function fetchContinuousSequence(glosses: string[]): Promise<ReplaySequenc
   for (const gloss of glosses) {
     const replay = replayByGloss.get(gloss);
     if (!replay) throw new Error(`Could not load the ${gloss} landmark sequence.`);
-
     const start = frames.length;
     frames.push(...replay.frames);
     segments.push({ gloss, start, end: frames.length });
@@ -114,17 +114,20 @@ export function ContinuousSignSimulation({
     staleTime: Infinity,
   });
 
-  const handleFrameChange = useCallback((frame: number) => {
-    if (!data) return;
-    const index = data.segments.findIndex(
-      (segment) => frame >= segment.start && frame < segment.end,
-    );
-    if (index >= 0 && index !== reportedSegment.current) {
-      reportedSegment.current = index;
-      setActiveSegment(index);
-      onSegmentChange(index);
-    }
-  }, [data, onSegmentChange]);
+  const handleFrameChange = useCallback(
+    (frame: number) => {
+      if (!data) return;
+      const index = data.segments.findIndex(
+        (segment) => frame >= segment.start && frame < segment.end,
+      );
+      if (index >= 0 && index !== reportedSegment.current) {
+        reportedSegment.current = index;
+        setActiveSegment(index);
+        onSegmentChange(index);
+      }
+    },
+    [data, onSegmentChange],
+  );
 
   const handleComplete = useCallback(() => {
     onComplete();
@@ -133,10 +136,11 @@ export function ContinuousSignSimulation({
   if (!normalizedGlosses.length) return null;
 
   return (
-    <div className="flex flex-col h-full space-y-2">
-      <div className="flex items-start justify-between gap-3 px-1 mb-1">
+    <div className="flex h-full min-h-0 flex-col gap-2">
+      {/* Header: fixed height, never compresses */}
+      <div className="flex shrink-0 items-start justify-between gap-3 px-1">
         <div className="flex items-center gap-2">
-          <div className="inline-flex items-center px-2 py-0.5 rounded border border-border/80 bg-surface text-[10px] font-mono font-bold text-text-secondary uppercase tracking-wider w-fit">
+          <div className="inline-flex w-fit items-center rounded border border-border/80 bg-surface px-2 py-0.5 text-[10px] font-mono font-bold uppercase tracking-wider text-text-secondary">
             <span className="text-[10px] font-mono tabular-nums text-text-secondary">
               {data ? `${activeSegment + 1}/${data.segments.length}` : "—"} SIGNS
             </span>
@@ -156,16 +160,19 @@ export function ContinuousSignSimulation({
       </div>
 
       {isLoading ? (
-        <div className="aspect-[16/10] w-full rounded-xl border border-border bg-background flex items-center justify-center text-xs font-mono text-text-muted">
+        <div className="flex min-h-0 w-full flex-1 items-center justify-center rounded-xl border border-border bg-background text-xs font-mono text-text-muted">
           Loading model sequences...
         </div>
       ) : isError || !data ? (
-        <div className="aspect-[16/10] w-full rounded-xl border border-status-error/30 bg-background flex items-center justify-center px-6 text-center text-xs font-mono text-status-error">
+        <div className="flex min-h-0 w-full flex-1 items-center justify-center rounded-xl border border-status-error/30 bg-background px-6 text-center text-xs font-mono text-status-error">
           Could not load every active-model landmark sequence.
         </div>
       ) : (
-        <div className="flex flex-col flex-1">
-          <div className="flex-1 w-full overflow-hidden rounded-xl">
+        <div className="flex min-h-0 flex-1 flex-col">
+          {/* Stage: absorbs ALL remaining height.
+              Descendant overrides defeat any aspect-ratio / height lock on the
+              simulation root so the canvas fills the column edge-to-edge. */}
+          <div className="flex min-h-0 w-full flex-1 flex-col overflow-hidden rounded-xl [&>*]:!aspect-auto [&>*]:!h-full [&>*]:!min-h-0 [&>*]:!w-full">
             <LandmarkSimulation
               frames={data.frames}
               pose={data.pose}
@@ -183,9 +190,13 @@ export function ContinuousSignSimulation({
               viewResetToken={viewResetToken}
             />
           </div>
+
+          {/* Progress: pinned to the bottom, fixed height */}
           <div
-            className="grid gap-2 pt-3"
-            style={{ gridTemplateColumns: `repeat(${data.segments.length}, minmax(0, 1fr))` }}
+            className="grid shrink-0 gap-2 pt-2"
+            style={{
+              gridTemplateColumns: `repeat(${data.segments.length}, minmax(0, 1fr))`,
+            }}
             aria-label="Model landmark sequence progress"
             role="progressbar"
             aria-valuemin={0}
@@ -207,9 +218,13 @@ export function ContinuousSignSimulation({
                       : "bg-[#133827]"
                   }`}
                 />
-                <div className={`mt-1.5 truncate text-center text-[10px] font-mono ${
-                  index === activeSegment ? "text-text-primary font-bold" : "text-text-muted"
-                }`}>
+                <div
+                  className={`mt-1.5 truncate text-center text-[10px] font-mono ${
+                    index === activeSegment
+                      ? "font-bold text-text-primary"
+                      : "text-text-muted"
+                  }`}
+                >
                   {segment.gloss}
                 </div>
               </div>
