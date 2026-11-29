@@ -3,7 +3,7 @@ export const APP_CONFIG = {
   fullName: "West Bengal Sign Language Translation & Research System",
   datasetVersion: "v0.8",
   modelVersion: "LSTM-v1.4",
-  apiUrl: process.env.NEXT_PUBLIC_API_URL || "http://localhost:8200/api",
+  apiUrl: process.env.NEXT_PUBLIC_API_URL || "https://localhost:8200/api",
 };
 
 export const NAVIGATION_LINKS = [

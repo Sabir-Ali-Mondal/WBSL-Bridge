@@ -16,17 +16,19 @@ import {
   Plus,
   ShieldAlert,
   Sparkles,
-  Activity,
   SlidersHorizontal,
   ScanFace,
-  ChevronDown,
-  ChevronUp,
+  Smartphone,
+  QrCode,
+  RefreshCw,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import axios from "axios";
+import { QRCodeSVG } from "qrcode.react";
 
-const API_BASE = "http://localhost:8200";
-const WS_BASE = "ws://localhost:8200";
+const API_BASE = "https://localhost:8200";
+const WS_BASE = "wss://localhost:8200";
 const CAPTURE_INTERVAL_MS = 33; // 30 FPS target
 const JPEG_QUALITY = 0.95;
 const MAX_PENDING_FRAMES = 3;
@@ -43,6 +45,15 @@ interface Prediction {
   note?: string;
   dtw_active?: boolean;
   tta_stability?: number;
+}
+
+type CameraSource = "pc" | "phone";
+interface PhoneLink {
+  url: string;
+  room: string;
+  temporary?: boolean;
+  ip: string;
+  port: number;
 }
 
 interface EmotionResultShape {
@@ -178,6 +189,20 @@ export default function SignToTextPage() {
       ? crypto.randomUUID()
       : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
+  // Phone camera state
+  const [cameraSource, setCameraSource] = useState<CameraSource>("pc");
+  const cameraSourceRef = useRef<CameraSource>("pc");
+  const [videoDevices, setVideoDevices] = useState<MediaDeviceInfo[]>([]);
+  const [deviceId, setDeviceId] = useState("");
+  const deviceIdRef = useRef("");
+  const [videoMirrored, setVideoMirrored] = useState(true);
+  const [phoneLink, setPhoneLink] = useState<PhoneLink | null>(null);
+  const [phoneStatus, setPhoneStatus] = useState("idle");
+  const [showQr, setShowQr] = useState(false);
+  const [certNeeded, setCertNeeded] = useState(false);
+  const phoneSigRef = useRef<WebSocket | null>(null);
+  const phonePcRef = useRef<RTCPeerConnection | null>(null);
+
   useEffect(() => {
     sessionIdRef.current = newSessionId();
   }, []);
@@ -200,12 +225,6 @@ export default function SignToTextPage() {
 
   const [autoDetect, setAutoDetect] = useState(true);
   const autoDetectRef = useRef(autoDetect);
-  const [recognitionMode, setRecognitionMode] = useState<"auto" | "manual">(
-    "auto"
-  );
-  const recognitionModeRef = useRef(recognitionMode);
-  const [manualRecording, setManualRecording] = useState(false);
-  const manualRecordingRef = useRef(false);
   const [streamState, setStreamState] = useState("IDLE");
   const [recognitionNotice, setRecognitionNotice] = useState<string | null>(
     null
@@ -249,9 +268,6 @@ export default function SignToTextPage() {
   useEffect(() => {
     confidenceThresholdRef.current = confidenceThreshold;
   }, [confidenceThreshold]);
-  useEffect(() => {
-    recognitionModeRef.current = recognitionMode;
-  }, [recognitionMode]);
 
   useEffect(() => {
     if (historyScrollRef.current) {
@@ -297,7 +313,10 @@ export default function SignToTextPage() {
         }
       })
       .catch(() => {
-        if (!cancelled) setBackendOnline(false);
+        if (!cancelled) {
+          setBackendOnline(false);
+          setCertNeeded(true);
+        }
       });
 
     axios
@@ -390,7 +409,7 @@ export default function SignToTextPage() {
             skeleton: data.skeleton ?? live.skeleton,
             skeletonAt: data.skeleton ? performance.now() : live.skeletonAt,
             state: data.state ?? live.state,
-            mode: recognitionModeRef.current,
+            mode: "auto",
             raised: !!data.raised,
             faceOk: !!data.face_ok,
             handsVisible: data.hands_visible ?? 0,
@@ -433,88 +452,187 @@ export default function SignToTextPage() {
     }
   };
 
-  const changeRecognitionMode = (mode: "auto" | "manual") => {
-    if (manualRecordingRef.current) return;
-    resetLive();
-    recognitionModeRef.current = mode;
-    setRecognitionMode(mode);
-    sessionIdRef.current = newSessionId();
-    setBuffered(0);
-    setStreamState("IDLE");
-    setLivePrediction(null);
-    setRecognitionNotice(null);
-    if (cameraActiveRef.current) {
-      connectStreamSocket();
+  const closePhoneLink = () => {
+    try { phonePcRef.current?.close(); } catch {}
+    phonePcRef.current = null;
+    const sig = phoneSigRef.current;
+    if (sig) {
+      try {
+        sig.onopen = null; sig.onmessage = null;
+        sig.onerror = null; sig.onclose = null;
+        sig.close();
+      } catch {}
+    }
+    phoneSigRef.current = null;
+  };
+
+  const openPhoneQr = async (temp = false): Promise<PhoneLink | null> => {
+    try {
+      const res = await axios.get<PhoneLink>(
+        `${API_BASE}/api/phone/link${temp ? "?temp=true" : ""}`
+      );
+      setPhoneLink(res.data);
+      setShowQr(true);
+      setCertNeeded(false);
+      return res.data;
+    } catch {
+      setCertNeeded(true);
+      toast.error("Backend HTTPS not reachable. Accept the certificate first.");
+      return null;
     }
   };
 
-  const toggleManualRecording = () => {
-    if (!cameraActive) return;
-    const next = !manualRecordingRef.current;
-    manualRecordingRef.current = next;
-    setManualRecording(next);
-    if (next) {
-      setPrediction(null);
-      setLivePrediction(null);
-      setBuffered(0);
-    }
-    setRecognitionNotice(null);
-  };
+  const acquirePhoneStream = (room: string) =>
+    new Promise<MediaStream>((resolve, reject) => {
+      closePhoneLink();
+      const sig = new WebSocket(`${WS_BASE}/ws/signal/${room}/viewer`);
+      phoneSigRef.current = sig;
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        closePhoneLink();
+        reject(new Error("Phone did not connect. Scan the QR and tap Start camera."));
+      }, 120000);
 
-  const startCamera = async () => {
+      const send = (o: unknown) => {
+        if (sig.readyState === WebSocket.OPEN) sig.send(JSON.stringify(o));
+      };
+      let chain: Promise<void> = Promise.resolve();
+
+      sig.onopen = () => setPhoneStatus("waiting for phone");
+      sig.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        closePhoneLink();
+        reject(new Error("Signalling server unreachable. Accept the certificate first."));
+      };
+      sig.onmessage = (ev) => {
+        let m: unknown;
+        try { m = JSON.parse(String(ev.data)); } catch { return; }
+        chain = chain.then(async () => {
+          const msg = m as Record<string, unknown>;
+          if (msg.type === "meta") {
+            setVideoMirrored(!!msg.mirrored);
+            return;
+          }
+          if (msg.type === "offer") {
+            try { phonePcRef.current?.close(); } catch {}
+            const pc = new RTCPeerConnection({ iceServers: [] });
+            phonePcRef.current = pc;
+            pc.onicecandidate = (e) => {
+              if (e.candidate) send({ type: "candidate", candidate: e.candidate });
+            };
+            pc.ontrack = (e) => {
+              const s = e.streams[0];
+              if (videoRef.current) videoRef.current.srcObject = s;
+              setPhoneStatus("phone connected");
+              if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                resolve(s);
+              }
+            };
+            pc.onconnectionstatechange = () =>
+              setPhoneStatus(`phone link: ${pc.connectionState}`);
+            await pc.setRemoteDescription({ type: "offer", sdp: msg.sdp as string });
+            const ans = await pc.createAnswer();
+            await pc.setLocalDescription(ans);
+            send({ type: "answer", sdp: ans.sdp });
+          } else if (msg.type === "candidate" && phonePcRef.current) {
+            try { await phonePcRef.current.addIceCandidate(msg.candidate as RTCIceCandidateInit); } catch {}
+          }
+        }).catch(() => {});
+      };
+    });
+
+  const startCamera = async (
+    source: CameraSource = cameraSourceRef.current,
+    opts?: { device?: string; link?: PhoneLink }
+  ) => {
     setCameraError(null);
+    cameraActiveRef.current = false;
+    closeStreamSocket();
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    closePhoneLink();
+    setCameraActive(false);
 
     try {
       sessionIdRef.current = newSessionId();
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: "user",
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          aspectRatio: { ideal: 16 / 9 },
-          frameRate: { ideal: 30, max: 30 },
-        },
-        audio: false,
-      });
+      let stream: MediaStream;
 
-      streamRef.current = stream;
-
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
+      if (source === "phone") {
+        const link = opts?.link ?? phoneLink ?? (await openPhoneQr());
+        if (!link) throw new Error("Could not create the phone link.");
+        setShowQr(true);
+        setPhoneStatus("waiting for phone");
+        stream = await acquirePhoneStream(link.room);
+        setShowQr(false);
+      } else {
+        const id = opts?.device ?? deviceIdRef.current;
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            ...(id ? { deviceId: { exact: id } } : { facingMode: "user" }),
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+            aspectRatio: { ideal: 16 / 9 },
+            frameRate: { ideal: 30, max: 30 },
+          },
+          audio: false,
+        });
+        setVideoMirrored(true);
+        try {
+          const list = await navigator.mediaDevices.enumerateDevices();
+          setVideoDevices(list.filter((d) => d.kind === "videoinput"));
+        } catch {}
       }
 
+      streamRef.current = stream;
+      if (videoRef.current) videoRef.current.srcObject = stream;
+      cameraSourceRef.current = source;
+      setCameraSource(source);
       cameraActiveRef.current = true;
       lastVideoTimeRef.current = -1;
       lastCaptureAtRef.current = 0;
       frameSeqRef.current = 0;
       lastWsMsgAtRef.current = performance.now();
       setCameraActive(true);
+      resetLive();
       connectStreamSocket();
-
       if (!intervalRef.current) {
         intervalRef.current = setInterval(
           () => void doStreamTick(performance.now() / 1000),
           CAPTURE_INTERVAL_MS
         );
       }
-    } catch {
+    } catch (err) {
       cameraActiveRef.current = false;
-      setCameraError(
-        "Camera unavailable. Check browser permissions and try again."
-      );
       setCameraActive(false);
+      closePhoneLink();
+      const msg = err instanceof Error ? err.message : "Camera unavailable.";
+      setCameraError(
+        source === "phone"
+          ? msg
+          : "Camera unavailable. Check browser permissions and try again."
+      );
+      if (/certificate|unreachable/i.test(msg)) setCertNeeded(true);
     }
   };
 
   const stopCamera = () => {
-    if (manualRecordingRef.current) {
-      setRecognitionNotice(
-        "Stop the manual recording before turning off the camera."
-      );
-      return;
-    }
     cameraActiveRef.current = false;
     closeStreamSocket();
+    closePhoneLink();
+    setShowQr(false);
+    setPhoneStatus("idle");
     if (intervalRef.current) {
       clearInterval(intervalRef.current);
       intervalRef.current = null;
@@ -542,6 +660,7 @@ export default function SignToTextPage() {
     return () => {
       cameraActiveRef.current = false;
       closeStreamSocket();
+      closePhoneLink();
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
         intervalRef.current = null;
@@ -719,8 +838,6 @@ export default function SignToTextPage() {
     setBengaliOutput("");
     setLivePrediction(null);
     setRecognitionNotice(null);
-    manualRecordingRef.current = false;
-    setManualRecording(false);
     sessionIdRef.current = newSessionId();
     setBuffered(0);
     setStreamState("IDLE");
@@ -851,9 +968,7 @@ export default function SignToTextPage() {
 
     if (useWs && ws.readyState === WebSocket.OPEN) {
       const seq = (frameSeqRef.current = (frameSeqRef.current + 1) >>> 0);
-      const flags =
-        (recognitionModeRef.current === "manual" ? 1 : 0) |
-        (manualRecordingRef.current ? 2 : 0);
+      const flags = 0;
       const jpegBuf = await blob.arrayBuffer();
       const packet = new ArrayBuffer(16 + jpegBuf.byteLength);
       const view = new DataView(packet);
@@ -877,8 +992,8 @@ export default function SignToTextPage() {
     try {
       const fd = new FormData();
       fd.append("file", blob, "f.jpg");
-      fd.append("mode", recognitionModeRef.current);
-      fd.append("recording", String(manualRecordingRef.current));
+      fd.append("mode", "auto");
+      fd.append("recording", "false");
       fd.append("capture_time", String(captureTime));
 
       const res = await axios.post<StreamResult>(
@@ -918,11 +1033,11 @@ export default function SignToTextPage() {
           type="button"
           onClick={() => {
             void navigator.clipboard
-              ?.writeText("uvicorn backend.main:app --reload --port 8200")
+              ?.writeText("python -m backend.run --reload")
               .then(() => toast.success("Start command copied"))
               .catch(() => {});
           }}
-          title="Backend is not running. Click to copy: uvicorn backend.main:app --reload --port 8200"
+          title="Backend is not running. Click to copy: python -m backend.run --reload"
           className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-full border border-status-error/30 bg-surface/90 px-4 py-2 text-xs font-medium text-status-error shadow-lg backdrop-blur-xl transition-colors hover:bg-status-error/20"
         >
           <span className="h-2 w-2 rounded-full bg-status-error" />
@@ -930,8 +1045,27 @@ export default function SignToTextPage() {
         </button>
       )}
 
+      {/* Certificate accept banner */}
+      {certNeeded && (
+        <a
+          href={`${API_BASE}/api/system/health`}
+          target="_blank"
+          rel="noreferrer"
+          className="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-full border border-amber-400/30 bg-surface/90 px-4 py-2 text-xs font-medium text-amber-300 shadow-lg backdrop-blur-xl"
+        >
+          <ShieldAlert size={13} />
+          Accept backend certificate, then reload
+        </a>
+      )}
+
       {/* IMMERSIVE WIDE-ANGLE CAMERA STAGE (FULL HEIGHT, EQUAL PADDING) */}
-      <div className="relative flex h-full w-full flex-col overflow-hidden rounded-2xl bg-white/[0.035]">
+      <div
+        className={`relative flex h-full w-full flex-col overflow-hidden rounded-2xl ${
+          cameraSource === "phone" && cameraActive
+            ? "bg-black/90"
+            : "bg-white/[0.035]"
+        }`}
+      >
         {/* Hidden capture canvas for backend streaming */}
         <canvas ref={canvasRef} className="hidden" />
 
@@ -941,7 +1075,9 @@ export default function SignToTextPage() {
           autoPlay
           playsInline
           muted
-          className={`absolute inset-0 h-full w-full scale-x-[-1] object-cover ${
+          className={`absolute inset-0 h-full w-full ${
+            cameraSource === "phone" ? "object-contain" : "object-cover"
+          } ${videoMirrored ? "scale-x-[-1]" : ""} ${
             cameraActive ? "" : "hidden"
           }`}
         />
@@ -952,6 +1088,8 @@ export default function SignToTextPage() {
           cameraActive={cameraActive}
           visible={showSkeleton}
           showRestLine={true}
+          mirrored={videoMirrored}
+          fit={cameraSource === "phone" ? "contain" : "cover"}
         />
 
         {/* Initial framing guide (fades out after 5s) */}
@@ -976,7 +1114,7 @@ export default function SignToTextPage() {
               <p className="text-xs leading-relaxed text-text-secondary">
                 {cameraError}
               </p>
-              <button onClick={startCamera} className={softPrimaryBtn}>
+              <button onClick={() => startCamera()} className={softPrimaryBtn}>
                 <Camera size={14} />
                 Allow camera access
               </button>
@@ -987,7 +1125,7 @@ export default function SignToTextPage() {
         {!cameraActive && !cameraError && (
           <div className="relative z-20 flex flex-1 flex-col items-center justify-center p-6 text-center">
             <button
-              onClick={startCamera}
+              onClick={() => startCamera()}
               disabled={!backendOnline}
               className="inline-flex items-center justify-center gap-2 rounded-xl bg-accent-secondary px-5 py-2.5 text-xs font-semibold text-white transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -1000,24 +1138,9 @@ export default function SignToTextPage() {
         {/* TOP-LEFT FLOATING CONTROLS & FRAMING BAR */}
         <div className="pointer-events-none relative z-30 flex flex-col items-start gap-2.5 p-3 lg:absolute lg:left-3 lg:top-3 lg:max-w-[calc(100%-21rem)] lg:p-0">
           <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl bg-[#0C0D10]/85 px-3 py-1.5 backdrop-blur-xl shadow-2xl">
-            <span
-              className={`ml-1 h-2 w-2 rounded-full ${
-                cameraActive
-                  ? "bg-accent-primary shadow-[0_0_8px_rgba(34,197,94,0.8)]"
-                  : "bg-white/25"
-              }`}
-              title={cameraActive ? "Camera live" : "Camera standby"}
-            />
-
             {cameraActive ? (
               <button
                 onClick={stopCamera}
-                disabled={manualRecording}
-                title={
-                  manualRecording
-                    ? "Stop the recording before stopping the camera"
-                    : undefined
-                }
                 className={softDangerBtn}
               >
                 <CameraOff size={13} />
@@ -1025,7 +1148,7 @@ export default function SignToTextPage() {
               </button>
             ) : (
               <button
-                onClick={startCamera}
+                onClick={() => startCamera()}
                 disabled={!backendOnline}
                 className={softPrimaryBtn}
               >
@@ -1034,18 +1157,56 @@ export default function SignToTextPage() {
               </button>
             )}
 
+            {/* Camera source: PC / Phone */}
+            <div className={segCls} title="Camera source">
+              {(["pc", "phone"] as const).map((src) => (
+                <button
+                  key={src}
+                  type="button"
+                  onClick={() => startCamera(src)}
+                  className={`${segBtnCls} ${
+                    cameraSource === src ? segActiveCls : segIdleCls
+                  }`}
+                >
+                  {src === "pc" ? "PC cam" : "Phone"}
+                </button>
+              ))}
+            </div>
+
+            {/* Phone QR refresh button */}
+            {cameraSource === "phone" && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const l = await openPhoneQr();
+                  if (l) void startCamera("phone", { link: l });
+                }}
+                className={softPillBtn}
+                title="Show QR code for the phone"
+              >
+                <QrCode size={13} />
+                QR
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => setShowSkeleton((v) => !v)}
-              className={`${softPillBtn} ${
+              aria-label={`Skeleton ${showSkeleton ? "On" : "Off"}`}
+              className={`${softPillBtn} px-2 ${
                 showSkeleton
                   ? "border-accent-primary/30 bg-accent-primary/15 text-accent-primary"
                   : ""
               }`}
-              title="Toggle MediaPipe Holistic skeleton overlay"
+              title={`Skeleton ${showSkeleton ? "On" : "Off"}`}
             >
-              <Activity size={13} />
-              Skeleton {showSkeleton ? "On" : "Off"}
+              <img
+                src="/assets/skeletal-hand.svg"
+                alt=""
+                className={`h-4 w-4 object-contain brightness-0 invert transition-opacity ${
+                  showSkeleton ? "opacity-95" : "opacity-45"
+                }`}
+              />
             </button>
 
             {emotionAvailable && (
@@ -1100,71 +1261,63 @@ export default function SignToTextPage() {
           className={`relative z-30 mx-3 mb-3 flex flex-col lg:absolute lg:bottom-4 lg:left-4 lg:mx-0 lg:mb-0 ${
             hudView === "detailed"
               ? "gap-3 p-3.5 lg:w-[390px]"
-              : "gap-2 p-2.5 lg:w-[340px]"
+              : "gap-1.5 p-2.5 lg:w-[290px]"
           } ${floatPanelCls}`}
         >
-          {/* Header: mode | view switch | auto-append | threshold */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className={segCls}>
-              {(["auto", "manual"] as const).map((mode) => (
+          {/* Header: view segs · auto-append · threshold */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5">
+            {/* View */}
+            <div className={segCls} title="Switch HUD view">
+              {(["simple", "detailed"] as const).map((view) => (
                 <button
-                  key={mode}
+                  key={view}
                   type="button"
-                  onClick={() => changeRecognitionMode(mode)}
-                  disabled={manualRecording}
+                  onClick={() => setHudView(view)}
                   className={`${segBtnCls} capitalize ${
-                    recognitionMode === mode ? segActiveCls : segIdleCls
-                  } disabled:opacity-40`}
+                    hudView === view ? segActiveCls : segIdleCls
+                  }`}
                 >
-                  {mode}
+                  {view}
                 </button>
               ))}
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <div className={segCls} title="Switch between simple and detailed HUD">
-                {(["simple", "detailed"] as const).map((view) => (
-                  <button
-                    key={view}
-                    type="button"
-                    onClick={() => setHudView(view)}
-                    className={`${segBtnCls} capitalize ${
-                      hudView === view ? segActiveCls : segIdleCls
-                    }`}
-                  >
-                    {view}
-                  </button>
-                ))}
-              </div>
-              {recognitionMode === "auto" && (
-                <div className="flex items-center gap-1.5 text-xs text-text-secondary">
-                  <span className="text-[11px]">Auto</span>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={autoDetect}
-                    aria-label="Auto-append"
-                    onClick={() => setAutoDetect((v) => !v)}
-                    className={`relative h-5 w-9 rounded-full transition-colors ${
-                      autoDetect ? "bg-emerald-500/80" : "bg-white/15"
-                    }`}
-                  >
-                    <span
-                      className={`absolute left-0.5 top-0.5 h-4 w-4 rounded-full bg-white transition-transform ${
-                        autoDetect ? "translate-x-4" : ""
-                      }`}
-                    />
-                  </button>
-                </div>
-              )}
+
+            <div className="flex items-center gap-1.5">
+              {/* Auto-append pill */}
+              <button
+                type="button"
+                role="switch"
+                aria-checked={autoDetect}
+                aria-label="Auto-append"
+                title={`Auto-append ${autoDetect ? "on" : "off"}`}
+                onClick={() => setAutoDetect((v) => !v)}
+                className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
+                  autoDetect
+                    ? "border-accent-primary/35 bg-accent-primary/15 text-accent-primary"
+                    : "border-white/[0.08] bg-white/[0.05] text-text-muted hover:bg-white/[0.1]"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    autoDetect ? "bg-accent-primary" : "bg-white/30"
+                  }`}
+                />
+                Auto
+              </button>
+
+              {/* Threshold pill */}
               <button
                 type="button"
                 onClick={() => setShowThreshold((v) => !v)}
-                className="flex items-center gap-1 rounded-full border border-white/[0.07] bg-white/[0.06] px-2.5 py-1 text-[11px] text-text-secondary transition hover:bg-white/[0.12]"
+                className={`flex shrink-0 items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] transition ${
+                  showThreshold
+                    ? "border-white/20 bg-white/[0.14] text-text-primary"
+                    : "border-white/[0.08] bg-white/[0.06] text-text-secondary hover:bg-white/[0.12]"
+                }`}
                 title="Confidence threshold"
               >
-                <SlidersHorizontal size={11} />
+                <SlidersHorizontal size={10} />
                 {Math.round(confidenceThreshold * 100)}%
-                {showThreshold ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
               </button>
             </div>
           </div>
@@ -1192,22 +1345,6 @@ export default function SignToTextPage() {
             </div>
           )}
 
-          {recognitionMode === "manual" && (
-            <div className={`flex items-center justify-between gap-3 p-2.5 ${insetCls}`}>
-              <span className="text-[11px] text-text-muted">
-                Record one sign, then stop.
-              </span>
-              <button
-                type="button"
-                onClick={() => toggleManualRecording()}
-                disabled={!cameraActive}
-                className={manualRecording ? softDangerBtn : softPrimaryBtn}
-              >
-                {manualRecording ? "Stop & recognize" : "Start recording"}
-              </button>
-            </div>
-          )}
-
           {recognitionNotice && (
             <div className="flex items-center gap-2 rounded-xl border border-rose-400/20 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
               <ShieldAlert size={13} className="shrink-0" />
@@ -1218,59 +1355,70 @@ export default function SignToTextPage() {
           {/* Body: simple readout OR detailed debug HUD, never both */}
           {hudView === "simple" ? (
             <div className={`px-3 py-2 ${insetCls}`}>
-              {prediction && prediction.detected ? (
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate text-lg font-semibold leading-tight tracking-tight text-text-primary">
-                        {prediction.label}
+              {prediction && prediction.detected ? (() => {
+                // Normalize bars relative to max score so winner always has widest bar
+                const allConfs = [prediction.confidence, ...prediction.top5.map((t) => t.confidence)];
+                const maxConf = Math.max(...allConfs, 0.01);
+                const winPct = Math.round((prediction.confidence / maxConf) * 100);
+                return (
+                  <div className="space-y-1.5">
+                    {/* Winner row */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-base font-semibold leading-tight tracking-tight text-text-primary">
+                          {prediction.label}
+                        </span>
+                        {prediction.flag && (
+                          <span
+                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
+                              prediction.low
+                                ? "bg-amber-400/15 text-amber-300"
+                                : "bg-emerald-500/15 text-emerald-300"
+                            }`}
+                          >
+                            {prediction.flag}
+                          </span>
+                        )}
+                      </div>
+                      <span className="shrink-0 font-mono text-xs font-semibold text-emerald-300">
+                        {Math.round(prediction.confidence * 100)}%
                       </span>
-                      {prediction.flag && (
-                        <span
-                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
-                            prediction.low
-                              ? "bg-amber-400/15 text-amber-300"
-                              : "bg-emerald-500/15 text-emerald-300"
-                          }`}
-                        >
-                          {prediction.flag}
-                        </span>
-                      )}
                     </div>
-                    <span className="shrink-0 font-mono text-xs font-semibold text-emerald-300">
-                      {Math.round(prediction.confidence * 100)}%
-                    </span>
-                  </div>
-
-                  <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                    <div
-                      className="h-full rounded-full bg-emerald-400 transition-all duration-300"
-                      style={{
-                        width: `${Math.round(prediction.confidence * 100)}%`,
-                      }}
-                    />
-                  </div>
-
-                  {prediction.top5.length > 1 && (
-                    <div className="flex items-center gap-2 pt-0.5 text-[10px] text-text-muted">
-                      {prediction.top5.slice(1, 3).map((item, idx) => (
-                        <span
-                          key={idx}
-                          className="inline-flex min-w-0 items-center gap-1 truncate rounded bg-white/[0.04] px-1.5 py-0.5"
-                        >
-                          <span className="truncate text-text-secondary">
-                            {item.label}
-                          </span>
-                          <span className="font-mono">
-                            {Math.round(item.confidence * 100)}%
-                          </span>
-                        </span>
-                      ))}
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                      <div
+                        className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+                        style={{ width: `${winPct}%` }}
+                      />
                     </div>
-                  )}
-                </div>
-              ) : (
-                <p className="py-1.5 text-center text-[11px] font-medium text-text-secondary">
+
+                    {/* Alternatives — inline, compact */}
+                    {prediction.top5.length > 1 && (
+                      <div className="space-y-1 pt-0.5">
+                        {prediction.top5.slice(1, 3).map((item, idx) => {
+                          const pct = Math.round((item.confidence / maxConf) * 100);
+                          return (
+                            <div key={idx} className="flex items-center gap-2">
+                              <span className="w-[90px] shrink-0 truncate text-[10px] text-text-muted">
+                                {item.label}
+                              </span>
+                              <div className="relative h-0.5 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+                                <div
+                                  className="h-full rounded-full bg-white/25 transition-all duration-300"
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                              <span className="w-7 shrink-0 text-right font-mono text-[10px] text-text-muted">
+                                {Math.round(item.confidence * 100)}%
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })() : (
+                <p className="py-1 text-center text-[11px] font-medium text-text-secondary">
                   {cameraActive
                     ? "Raise hands above rest line to sign"
                     : "Camera is off"}
@@ -1499,6 +1647,86 @@ export default function SignToTextPage() {
           </div>
         </aside>
       </div>
+
+      {showQr && phoneLink && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="flex w-full max-w-sm flex-col items-center gap-4 rounded-2xl border border-white/[0.08] bg-surface p-6 shadow-2xl">
+            <div className="flex w-full items-center justify-between">
+              <h3 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
+                <Smartphone size={16} /> Scan with your phone
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowQr(false)}
+                className={softPillBtn}
+              >
+                <X size={13} />
+              </button>
+            </div>
+
+            <div className="rounded-xl bg-white p-3">
+              <QRCodeSVG value={phoneLink.url} size={200} level="M" />
+            </div>
+
+            <div className="w-full space-y-1 text-center">
+              <p className="break-all font-mono text-[11px] text-text-secondary">
+                {phoneLink.url}
+              </p>
+              <p className="text-[11px] text-text-muted">
+                Room {phoneLink.room} ·{" "}
+                {phoneLink.temporary ? "Temporary private link" : "Saved link"} ·{" "}
+                {phoneStatus}
+              </p>
+            </div>
+
+            <ol className="w-full space-y-1 text-[11px] leading-relaxed text-text-secondary">
+              <li>1. Phone and PC on the same hotspot / WiFi.</li>
+              <li>2. Scan once with your camera app and keep the tab open.</li>
+              <li>3. Chrome: Advanced → Proceed. iPhone: visit this website.</li>
+              <li>4. Tap Start camera → Allow.</li>
+            </ol>
+
+            <div className="flex w-full gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard
+                    ?.writeText(phoneLink.url)
+                    .then(() => toast.success("Link copied"))
+                    .catch(() => {});
+                }}
+                className={`${softPillBtn} flex-1 justify-center`}
+              >
+                Copy link
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const l = await openPhoneQr(true);
+                  if (l) void startCamera("phone", { link: l });
+                }}
+                className={`${softPillBtn} flex-1 justify-center`}
+                title="Generate a one-time temporary private link"
+              >
+                <RefreshCw size={13} /> Temp link
+              </button>
+              {phoneLink.temporary && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const l = await openPhoneQr(false);
+                    if (l) void startCamera("phone", { link: l });
+                  }}
+                  className={`${softPillBtn} flex-1 justify-center`}
+                  title="Switch back to your saved persistent link"
+                >
+                  Saved link
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {showTtsPremiumModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">

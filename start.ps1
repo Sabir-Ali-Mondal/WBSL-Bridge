@@ -42,7 +42,7 @@ $backendListeners = @(Get-NetTCPConnection -State Listen -LocalPort $backendPort
 $backendAlreadyRunning = $false
 foreach ($listener in $backendListeners) {
     $listenerProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $($listener.OwningProcess)" -ErrorAction Stop
-    if ($listenerProcess.CommandLine -match 'backend\.main:app') { $backendAlreadyRunning = $true; continue }
+    if ($listenerProcess.CommandLine -match 'backend\.(main:app|run)') { $backendAlreadyRunning = $true; continue }
     throw "Port $backendPort in use by $($listenerProcess.Name) (PID $($listenerProcess.ProcessId))."
 }
 
@@ -78,7 +78,7 @@ while ($true) { Start-Sleep -Seconds 60 }
 
 $backendScriptContent = @'
 Set-Location '__ROOT__'
-& '__PYTHON__' -m uvicorn backend.main:app --reload --port __BACKEND_PORT__
+& '__PYTHON__' -m backend.run --reload --port __BACKEND_PORT__
 '@
 $backendScriptContent = $backendScriptContent.Replace('__ROOT__', $root).Replace('__PYTHON__', $python).Replace('__BACKEND_PORT__', [string]$backendPort)
 Set-Content -Path $backendScript -Value $backendScriptContent -Encoding UTF8

@@ -110,6 +110,8 @@ interface Props {
   cameraActive: boolean;
   visible: boolean;
   showRestLine?: boolean;
+  mirrored?: boolean;
+  fit?: "cover" | "contain";
 }
 
 export function HolisticSkeletonOverlay({
@@ -117,6 +119,8 @@ export function HolisticSkeletonOverlay({
   cameraActive,
   visible,
   showRestLine = true,
+  mirrored = true,
+  fit = "cover",
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const smoothRef = useRef<V2Skeleton | null>(null);
@@ -161,8 +165,8 @@ export function HolisticSkeletonOverlay({
         : sk;
       const s = smoothRef.current;
 
-      // Video element is CSS-mirrored; mirror coordinates here so text stays readable.
-      const X = (nx: number) => (1 - nx) * w;
+      // Video element may be CSS-mirrored; mirror coordinates to match.
+      const X = (nx: number) => (mirrored ? 1 - nx : nx) * w;
       const Y = (ny: number) => ny * h;
       const u = w / 480; // keep apparent sizes constant
       const dot = (p: Pt, r: number, fill: string) => {
@@ -247,13 +251,15 @@ export function HolisticSkeletonOverlay({
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [cameraActive, visible, showRestLine, videoRef]);
+  }, [cameraActive, visible, showRestLine, mirrored, videoRef]);
 
   if (!cameraActive || !visible) return null;
   return (
     <canvas
       ref={canvasRef}
-      className="pointer-events-none absolute inset-0 z-10 h-full w-full object-cover"
+      className={`pointer-events-none absolute inset-0 z-10 h-full w-full ${
+        fit === "contain" ? "object-contain" : "object-cover"
+      }`}
       aria-hidden="true"
     />
   );

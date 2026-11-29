@@ -83,6 +83,7 @@ torch/
 # Local contributor recordings
 backend/data/community_dataset/manifest.jsonl
 backend/data/community_dataset/samples/
+backend/data/certs/
 
 
 /model_training_zone/dataset/

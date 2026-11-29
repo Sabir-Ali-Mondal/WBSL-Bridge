@@ -24,6 +24,7 @@ import asyncio
 import difflib
 import json
 import re
+import secrets
 import struct
 import threading
 import unicodedata
@@ -35,7 +36,7 @@ import numpy as np
 import onnxruntime as ort
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 # Local imports
@@ -60,6 +61,7 @@ from backend.llm_engine import (
     stream_bengali,
     break_into_glosses,
 )
+from backend.lan_cert import CERT_DIR, CERT_FILE, local_ipv4s, primary_ip
 
 # ─────────────────────────────────────────────
 # PATHS
@@ -1715,8 +1717,261 @@ def admin_stats():
 
 
 # ─────────────────────────────────────────────
+# PHONE CAMERA (QR pairing + WebRTC signalling)
+# ─────────────────────────────────────────────
+PHONE_PORT = int(os.environ.get("WBSL_PORT", "8200"))
+PHONE_ROOM_FILE = CERT_DIR / "phone_room.txt"
+_signal_peers: dict[tuple[str, str], WebSocket] = {}
+
+
+def _get_default_phone_room() -> str:
+    if PHONE_ROOM_FILE.exists():
+        saved = PHONE_ROOM_FILE.read_text(encoding="utf-8").strip()
+        if saved:
+            return saved
+    room = secrets.token_hex(3).upper()
+    PHONE_ROOM_FILE.parent.mkdir(parents=True, exist_ok=True)
+    PHONE_ROOM_FILE.write_text(room, encoding="utf-8")
+    return room
+
+
+@app.get("/api/phone/link")
+def phone_link(temp: bool = False):
+    """Return the persistent default room, or a one-off temporary room when temp=true."""
+    ip = primary_ip()
+    room = secrets.token_hex(3).upper() if temp else _get_default_phone_room()
+    return {
+        "url": f"https://{ip}:{PHONE_PORT}/phone?room={room}",
+        "room": room,
+        "temporary": temp,
+        "ip": ip,
+        "port": PHONE_PORT,
+        "all_ips": local_ipv4s(),
+        "cert_exists": CERT_FILE.exists(),
+    }
+
+
+@app.websocket("/ws/signal/{room}/{role}")
+async def signal_ws(ws: WebSocket, room: str, role: str):
+    """1:1 JSON relay (offer / answer / ICE / meta) between PC and phone."""
+    if role not in ("phone", "viewer"):
+        await ws.close(code=1008)
+        return
+    await ws.accept()
+    other = "viewer" if role == "phone" else "phone"
+    me = (room, role)
+
+    prev = _signal_peers.get(me)
+    _signal_peers[me] = ws
+    if prev is not None and prev is not ws:
+        try:
+            await prev.close(code=4000)
+        except Exception:
+            pass
+
+    peer = _signal_peers.get((room, other))
+    if peer is not None:
+        try:
+            await peer.send_text(json.dumps({"type": "peer-joined", "role": role}))
+            await ws.send_text(json.dumps({"type": "peer-joined", "role": other}))
+        except Exception:
+            pass
+
+    try:
+        while True:
+            msg = await ws.receive_text()
+            target = _signal_peers.get((room, other))
+            if target is not None:
+                try:
+                    await target.send_text(msg)
+                except Exception:
+                    pass
+    except (WebSocketDisconnect, RuntimeError):
+        pass
+    finally:
+        if _signal_peers.get(me) is ws:
+            _signal_peers.pop(me, None)
+            p = _signal_peers.get((room, other))
+            if p is not None:
+                try:
+                    await p.send_text(json.dumps({"type": "peer-left", "role": role}))
+                except Exception:
+                    pass
+
+
+PHONE_HTML = r"""<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>WBSL phone camera</title>
+<style>
+  :root{color-scheme:dark}
+  *{box-sizing:border-box}
+  body{margin:0;background:#0C0D10;color:#e8eaed;font:15px/1.45 system-ui,sans-serif}
+  #v{width:100%;height:100dvh;object-fit:cover;background:#000;display:block}
+  .bar{position:fixed;left:0;right:0;display:flex;gap:8px;align-items:center;
+       justify-content:center;padding:12px;flex-wrap:wrap}
+  #top{top:0}
+  #bottom{bottom:0}
+  .pill{background:#000000aa;backdrop-filter:blur(8px);border-radius:999px;
+        padding:7px 14px;font-size:13px}
+  button{border:0;border-radius:12px;padding:13px 22px;font-size:15px;
+         font-weight:600;background:#22c55e;color:#04210f}
+  button.ghost{background:#ffffff22;color:#e8eaed}
+  button.on{background:#f59e0b;color:#1f1300}
+  button:disabled{opacity:.5}
+  #err{color:#fca5a5;font-size:12px;max-width:92vw;text-align:center}
+</style></head>
+<body>
+<video id="v" autoplay playsinline muted></video>
+<div class="bar" id="top"><span class="pill" id="s">Tap Start camera</span></div>
+<div class="bar" id="bottom">
+  <button id="start">Start camera</button>
+  <button id="flip" class="ghost" hidden>Flip camera</button>
+  <button id="torch" class="ghost" hidden>Flash Off</button>
+  <span class="pill" id="err" hidden></span>
+</div>
+<script>
+const room = new URLSearchParams(location.search).get("room") || "DEFAULT";
+const wsUrl = (location.protocol === "https:" ? "wss://" : "ws://")
+            + location.host + "/ws/signal/" + room + "/phone";
+const S = document.getElementById("s"), E = document.getElementById("err");
+const V = document.getElementById("v");
+const B = document.getElementById("start"), F = document.getElementById("flip"), T = document.getElementById("torch");
+let stream = null, pc = null, ws = null, facing = "environment", retry = 0, torchOn = false;
+
+const say  = t => S.textContent = t;
+const fail = t => { E.hidden = false; E.textContent = t; };
+const send = o => { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); };
+
+function syncTorchUi(){
+  T.textContent = torchOn ? "Flash On" : "Flash Off";
+  T.classList.toggle("on", torchOn);
+  T.classList.toggle("ghost", !torchOn);
+}
+
+async function applyHdParams(sender){
+  if (!sender) return;
+  try {
+    const p = sender.getParameters();
+    p.degradationPreference = "maintain-resolution";
+    p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
+    p.encodings[0].maxBitrate = 6000000;
+    p.encodings[0].scaleResolutionDownBy = 1.0;
+    await sender.setParameters(p);
+  } catch(e){}
+}
+
+async function keepAwake(){ try { await navigator.wakeLock.request("screen"); } catch(e){} }
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") keepAwake();
+});
+
+async function getStream(){
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  torchOn = false;
+  syncTorchUi();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: facing }, width:{ideal:1920, min:1280}, height:{ideal:1080, min:720},
+               frameRate:{ideal:30, max:30} },
+      audio: false
+    });
+  } catch(e) {
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: { ideal: facing }, width:{ideal:1280}, height:{ideal:720},
+               frameRate:{ideal:30, max:30} },
+      audio: false
+    });
+  }
+  const track = stream.getVideoTracks()[0];
+  if (track && "contentHint" in track) track.contentHint = "detail";
+  const caps = track && track.getCapabilities ? track.getCapabilities() : {};
+  T.hidden = !caps.torch;
+  V.srcObject = stream;
+  V.style.transform = facing === "user" ? "scaleX(-1)" : "none";
+  const sender = pc && pc.getSenders().find(s => s.track && s.track.kind === "video");
+  if (sender && track) {
+    await sender.replaceTrack(track);
+    await applyHdParams(sender);
+  }
+  send({ type:"meta", mirrored: facing === "user", facing });
+}
+
+async function offer(){
+  if (!stream) return;
+  if (pc) pc.close();
+  pc = new RTCPeerConnection({ iceServers: [] });
+  stream.getTracks().forEach(t => pc.addTrack(t, stream));
+  pc.onicecandidate = e => { if (e.candidate) send({ type:"candidate", candidate:e.candidate }); };
+  pc.onconnectionstatechange = () => say("PC link: " + pc.connectionState);
+  const o = await pc.createOffer();
+  await pc.setLocalDescription(o);
+  send({ type:"offer", sdp:o.sdp });
+  const s = pc.getSenders().find(x => x.track && x.track.kind === "video");
+  await applyHdParams(s);
+  send({ type:"meta", mirrored: facing === "user", facing });
+}
+
+function connect(){
+  ws = new WebSocket(wsUrl);
+  ws.onopen = () => { retry = 0; say("Linked - waiting for PC"); };
+  ws.onmessage = async ev => {
+    let m; try { m = JSON.parse(ev.data); } catch(e){ return; }
+    if (m.type === "peer-joined" && m.role === "viewer") await offer();
+    else if (m.type === "answer" && pc) await pc.setRemoteDescription({ type:"answer", sdp:m.sdp });
+    else if (m.type === "candidate" && pc) { try { await pc.addIceCandidate(m.candidate); } catch(e){} }
+    else if (m.type === "peer-left") say("PC disconnected - waiting");
+  };
+  ws.onclose = () => {
+    say("Reconnecting...");
+    retry = Math.min(retry + 1, 6);
+    setTimeout(connect, 300 * Math.pow(1.6, retry));
+  };
+  ws.onerror = () => {};
+}
+
+B.onclick = async () => {
+  B.disabled = true;
+  try {
+    await getStream();
+    await keepAwake();
+    connect();
+    B.hidden = true; F.hidden = false;
+  } catch (e) {
+    B.disabled = false;
+    fail("Camera error: " + e.message + " - allow camera permission, use HTTPS.");
+  }
+};
+F.onclick = async () => {
+  facing = facing === "user" ? "environment" : "user";
+  try { await getStream(); if (!pc) await offer(); }
+  catch(e){ fail("Flip failed: " + e.message); }
+};
+T.onclick = async () => {
+  const track = stream && stream.getVideoTracks()[0];
+  if (!track) return;
+  const next = !torchOn;
+  try {
+    await track.applyConstraints({ advanced: [{ torch: next }] });
+    torchOn = next;
+    syncTorchUi();
+  } catch(e){ fail("Flash failed: " + e.message); }
+};
+</script></body></html>"""
+
+
+@app.get("/phone", response_class=HTMLResponse)
+def phone_page():
+    return PHONE_HTML
+
+
+# ─────────────────────────────────────────────
 # RUN
 # ─────────────────────────────────────────────
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8200)
+    from backend.lan_cert import ensure_cert
+    _cert, _key = ensure_cert()
+    uvicorn.run(app, host="0.0.0.0", port=PHONE_PORT,
+                ssl_certfile=str(_cert), ssl_keyfile=str(_key))
