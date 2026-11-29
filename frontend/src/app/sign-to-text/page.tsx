@@ -4,6 +4,8 @@ import React, { useState, useEffect, useRef } from "react";
 import { CameraFramingGuide } from "@/components/camera/CameraFramingGuide";
 import { FramingWarningArea } from "@/components/camera/FramingWarningArea";
 import { HolisticSkeletonOverlay } from "@/components/camera/HolisticSkeletonOverlay";
+import { V2DebugPanel } from "@/components/camera/V2DebugPanel";
+import { live, setLive, emitResult, resetLive } from "@/lib/liveStore";
 import {
   Camera,
   CameraOff,
@@ -26,8 +28,9 @@ import axios from "axios";
 const API_BASE = "http://localhost:8200";
 const WS_BASE = "ws://localhost:8200";
 const CAPTURE_INTERVAL_MS = 33; // 30 FPS target
-const JPEG_QUALITY = 0.92;
-const MAX_PENDING_FRAMES = 2;
+const JPEG_QUALITY = 0.95;
+const MAX_PENDING_FRAMES = 3;
+const LIVE_UI_FLUSH_MS = 100;
 
 interface Prediction {
   detected: boolean;
@@ -70,6 +73,7 @@ interface DetectedSign {
 
 interface StreamResult {
   ready: boolean;
+  type?: string;
   label?: string;
   confidence?: number;
   margin?: number;
@@ -84,9 +88,20 @@ interface StreamResult {
   note?: string;
   dtw_active?: boolean;
   tta_stability?: number;
+  infer_ms?: number;
+  r_best?: number | null;
+  debug?: any;
+  raised?: boolean;
+  face_ok?: boolean;
+  hands_visible?: number;
+  hands_raised?: number;
+  rec_s?: number;
+  rec_n?: number;
   seq?: number;
   process_fps?: number;
   dropped_frames?: number;
+  skeleton?: any;
+  emotion_fresh?: boolean;
 }
 
 interface CatalogSign {
@@ -138,12 +153,19 @@ export default function SignToTextPage() {
   const cameraActiveRef = useRef(false);
   const pendingFramesRef = useRef(0);
   const frameSeqRef = useRef(0);
+  const lastWsMsgAtRef = useRef(0);
   const lastVideoTimeRef = useRef(-1);
   const lastCaptureAtRef = useRef(0);
   const captureEmaDtRef = useRef(1 / 30);
   const isProcessingRef = useRef(false);
   const historyScrollRef = useRef<HTMLDivElement | null>(null);
   const bengaliScrollRef = useRef<HTMLDivElement | null>(null);
+  const liveUiRef = useRef<{
+    buffered: number;
+    hands: number;
+    fps: number;
+  } | null>(null);
+  const lastStateRef = useRef("IDLE");
 
   const sessionIdRef = useRef<string>(
     typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -170,7 +192,7 @@ export default function SignToTextPage() {
   const [backendOnline, setBackendOnline] = useState(false);
   const [handsDetected, setHandsDetected] = useState(0);
 
-  const [live, setLive] = useState<{
+  const [, setLivePrediction] = useState<{
     label: string;
     confidence: number;
     margin: number;
@@ -205,6 +227,7 @@ export default function SignToTextPage() {
   const [captureFps, setCaptureFps] = useState(0);
   const [processFps, setProcessFps] = useState(0);
   const [wsConnected, setWsConnected] = useState(false);
+  const [hudView, setHudView] = useState<"simple" | "detailed">("simple");
 
   const [bengaliOutput, setBengaliOutput] = useState("");
   const [isGenerating, setIsGenerating] = useState(false);
@@ -247,6 +270,18 @@ export default function SignToTextPage() {
       });
     }
   }, [bengaliOutput]);
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      const u = liveUiRef.current;
+      if (!u) return;
+      liveUiRef.current = null;
+      setBuffered(u.buffered);
+      setHandsDetected(u.hands);
+      if (u.fps) setProcessFps(u.fps);
+    }, LIVE_UI_FLUSH_MS);
+    return () => clearInterval(id);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -306,6 +341,7 @@ export default function SignToTextPage() {
   const connectStreamSocket = () => {
     if (!cameraActiveRef.current) return;
     closeStreamSocket();
+    pendingFramesRef.current = 0;
     try {
       const ws = new WebSocket(
         `${WS_BASE}/api/stream/ws?session_id=${encodeURIComponent(
@@ -316,20 +352,61 @@ export default function SignToTextPage() {
       ws.onopen = () => {
         wsReconnectAttemptRef.current = 0;
         pendingFramesRef.current = 0;
+        lastWsMsgAtRef.current = performance.now();
         setWsConnected(true);
       };
       ws.onmessage = (event) => {
-        if (pendingFramesRef.current > 0) {
-          pendingFramesRef.current -= 1;
-        }
+        lastWsMsgAtRef.current = performance.now();
         try {
           const data: StreamResult = JSON.parse(String(event.data));
-          setBuffered(data.buffered ?? 0);
-          setHandsDetected(data.hands_detected ?? 0);
-          if (typeof data.process_fps === "number") {
-            setProcessFps(data.process_fps);
+
+          // Authoritative backpressure: pending = frames sent after the last acked seq.
+          // The server only replies to frames it actually processes (stale frames are
+          // dropped with no reply), so counting replies would leak +1 per dropped frame.
+          if (typeof data.seq === "number") {
+            const d = (frameSeqRef.current - data.seq) >>> 0;
+            pendingFramesRef.current = d < 1_000_000 ? d : 0;
           }
-          commitFromStream(data);
+
+          if (data.type === "result" || data.ready) {
+            live.inferMs = data.infer_ms ?? live.inferMs;
+            live.result = {
+              label: data.label ?? "",
+              confidence: data.confidence ?? 0,
+              flag: data.flag,
+              low: data.low,
+              note: data.note,
+              tta_stability: data.tta_stability,
+              r_best: data.r_best,
+              dtw_active: data.dtw_active,
+              infer_ms: data.infer_ms,
+              debug: data.debug ?? null,
+            };
+            live.resultAt = performance.now();
+            emitResult();
+          }
+
+          setLive({
+            skeleton: data.skeleton ?? live.skeleton,
+            skeletonAt: data.skeleton ? performance.now() : live.skeletonAt,
+            state: data.state ?? live.state,
+            mode: recognitionModeRef.current,
+            raised: !!data.raised,
+            faceOk: !!data.face_ok,
+            handsVisible: data.hands_visible ?? 0,
+            handsRaised: data.hands_raised ?? 0,
+            recS: data.rec_s ?? 0,
+            recN: data.rec_n ?? 0,
+            processFps:
+              typeof data.process_fps === "number"
+                ? data.process_fps
+                : live.processFps,
+            droppedFrames: data.dropped_frames ?? live.droppedFrames,
+          });
+
+          queueLiveUi(data);
+          handleStateAndEmotion(data);
+          if (data.ready || data.detail) commitFromStream(data);
         } catch {
           // Ignore malformed message
         }
@@ -358,12 +435,13 @@ export default function SignToTextPage() {
 
   const changeRecognitionMode = (mode: "auto" | "manual") => {
     if (manualRecordingRef.current) return;
+    resetLive();
     recognitionModeRef.current = mode;
     setRecognitionMode(mode);
     sessionIdRef.current = newSessionId();
     setBuffered(0);
     setStreamState("IDLE");
-    setLive(null);
+    setLivePrediction(null);
     setRecognitionNotice(null);
     if (cameraActiveRef.current) {
       connectStreamSocket();
@@ -377,7 +455,7 @@ export default function SignToTextPage() {
     setManualRecording(next);
     if (next) {
       setPrediction(null);
-      setLive(null);
+      setLivePrediction(null);
       setBuffered(0);
     }
     setRecognitionNotice(null);
@@ -409,6 +487,7 @@ export default function SignToTextPage() {
       lastVideoTimeRef.current = -1;
       lastCaptureAtRef.current = 0;
       frameSeqRef.current = 0;
+      lastWsMsgAtRef.current = performance.now();
       setCameraActive(true);
       connectStreamSocket();
 
@@ -453,6 +532,7 @@ export default function SignToTextPage() {
     setCameraActive(false);
     setCaptureFps(0);
     setProcessFps(0);
+    resetLive();
     sessionIdRef.current = newSessionId();
     setBuffered(0);
     setStreamState("IDLE");
@@ -634,9 +714,10 @@ export default function SignToTextPage() {
     setDetectedHistory([]);
     emotionCollectionActiveRef.current = false;
     resetEmotionCollection();
+    resetLive();
     setPrediction(null);
     setBengaliOutput("");
-    setLive(null);
+    setLivePrediction(null);
     setRecognitionNotice(null);
     manualRecordingRef.current = false;
     setManualRecording(false);
@@ -645,8 +726,31 @@ export default function SignToTextPage() {
     setStreamState("IDLE");
   };
 
+  const queueLiveUi = (data: StreamResult) => {
+    liveUiRef.current = {
+      buffered: data.buffered ?? 0,
+      hands: data.hands_detected ?? 0,
+      fps: typeof data.process_fps === "number" ? data.process_fps : 0,
+    };
+  };
+
+  const handleStateAndEmotion = (data: StreamResult) => {
+    const st = data.state ?? "IDLE";
+    if (st !== lastStateRef.current) {
+      lastStateRef.current = st;
+      setStreamState(st);
+    }
+    if (st === "SIGN" && !emotionCollectionActiveRef.current) {
+      resetEmotionCollection();
+      emotionCollectionActiveRef.current = true;
+    }
+    if (data.emotion_fresh) {
+      setEmotion(data.emotion ?? null);
+      if (emotionCollectionActiveRef.current) recordEmotionSample(data.emotion);
+    }
+  };
+
   const commitFromStream = (data: StreamResult) => {
-    setStreamState(data.state ?? "IDLE");
     if (data.detail === "incomplete_span") {
       setRecognitionNotice("Hands not clear, try again.");
     } else if (data.detail === "span_too_short") {
@@ -655,17 +759,8 @@ export default function SignToTextPage() {
       setRecognitionNotice(null);
     }
 
-    setEmotion(data.emotion ?? null);
-    if (data.state === "SIGN" && !emotionCollectionActiveRef.current) {
-      resetEmotionCollection();
-      emotionCollectionActiveRef.current = true;
-    }
-    if (emotionCollectionActiveRef.current) {
-      recordEmotionSample(data.emotion);
-    }
-
     if (!data.ready || !data.label) {
-      setLive(null);
+      setLivePrediction(null);
       return;
     }
 
@@ -688,7 +783,7 @@ export default function SignToTextPage() {
       tta_stability: data.tta_stability,
     });
 
-    setLive(isSign ? { label, confidence, margin } : null);
+    setLivePrediction(isSign ? { label, confidence, margin } : null);
     if (
       isSign &&
       confidence >= confidenceThresholdRef.current &&
@@ -709,6 +804,14 @@ export default function SignToTextPage() {
     const useWs = ws !== null && ws.readyState === WebSocket.OPEN;
 
     if (useWs) {
+      // If the server has gone quiet while the ledger is full, reset the ledger
+      // instead of stalling forever.
+      if (
+        pendingFramesRef.current >= MAX_PENDING_FRAMES &&
+        performance.now() - lastWsMsgAtRef.current > 1500
+      ) {
+        pendingFramesRef.current = 0;
+      }
       if (
         pendingFramesRef.current >= MAX_PENDING_FRAMES ||
         ws.bufferedAmount > 256 * 1024
@@ -787,8 +890,8 @@ export default function SignToTextPage() {
         }
       );
 
-      setBuffered(res.data.buffered ?? 0);
-      setHandsDetected(res.data.hands_detected ?? 0);
+      queueLiveUi(res.data);
+      handleStateAndEmotion(res.data);
       commitFromStream(res.data);
     } catch (err) {
       console.warn("Recognition stream request failed:", err);
@@ -848,6 +951,7 @@ export default function SignToTextPage() {
           videoRef={videoRef}
           cameraActive={cameraActive}
           visible={showSkeleton}
+          showRestLine={true}
         />
 
         {/* Initial framing guide (fades out after 5s) */}
@@ -986,23 +1090,21 @@ export default function SignToTextPage() {
 
           {cameraActive && (
             <div className="pointer-events-auto">
-              <FramingWarningArea
-                cameraActive={cameraActive}
-                handsDetected={handsDetected}
-                hasFace={Boolean(emotion)}
-                detected={Boolean(prediction?.detected)}
-                confidence={prediction?.confidence ?? 0}
-              />
+              <FramingWarningArea cameraActive={cameraActive} />
             </div>
           )}
         </div>
 
-        {/* BOTTOM-LEFT FLOATING RECOGNITION HUD */}
+        {/* BOTTOM-LEFT UNIFIED RECOGNITION PANEL (simple / detailed) */}
         <div
-          className={`relative z-30 mx-3 mb-3 flex flex-col gap-3 p-3.5 lg:absolute lg:bottom-4 lg:left-4 lg:mx-0 lg:mb-0 lg:w-[350px] ${floatPanelCls}`}
+          className={`relative z-30 mx-3 mb-3 flex flex-col lg:absolute lg:bottom-4 lg:left-4 lg:mx-0 lg:mb-0 ${
+            hudView === "detailed"
+              ? "gap-3 p-3.5 lg:w-[390px]"
+              : "gap-2 p-2.5 lg:w-[340px]"
+          } ${floatPanelCls}`}
         >
-          {/* Mode + Auto-append + Threshold toggle */}
-          <div className="flex items-center justify-between gap-2">
+          {/* Header: mode | view switch | auto-append | threshold */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className={segCls}>
               {(["auto", "manual"] as const).map((mode) => (
                 <button
@@ -1018,8 +1120,21 @@ export default function SignToTextPage() {
                 </button>
               ))}
             </div>
-
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className={segCls} title="Switch between simple and detailed HUD">
+                {(["simple", "detailed"] as const).map((view) => (
+                  <button
+                    key={view}
+                    type="button"
+                    onClick={() => setHudView(view)}
+                    className={`${segBtnCls} capitalize ${
+                      hudView === view ? segActiveCls : segIdleCls
+                    }`}
+                  >
+                    {view}
+                  </button>
+                ))}
+              </div>
               {recognitionMode === "auto" && (
                 <div className="flex items-center gap-1.5 text-xs text-text-secondary">
                   <span className="text-[11px]">Auto</span>
@@ -1041,7 +1156,6 @@ export default function SignToTextPage() {
                   </button>
                 </div>
               )}
-
               <button
                 type="button"
                 onClick={() => setShowThreshold((v) => !v)}
@@ -1050,11 +1164,7 @@ export default function SignToTextPage() {
               >
                 <SlidersHorizontal size={11} />
                 {Math.round(confidenceThreshold * 100)}%
-                {showThreshold ? (
-                  <ChevronDown size={11} />
-                ) : (
-                  <ChevronUp size={11} />
-                )}
+                {showThreshold ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
               </button>
             </div>
           </div>
@@ -1062,10 +1172,7 @@ export default function SignToTextPage() {
           {showThreshold && (
             <div className={`px-3 py-2.5 ${insetCls}`}>
               <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                <label
-                  htmlFor="confidence-threshold"
-                  className="text-text-secondary"
-                >
+                <label htmlFor="confidence-threshold" className="text-text-secondary">
                   Auto-append threshold ({contract.frames}f window)
                 </label>
                 <span className="font-mono font-semibold text-emerald-300">
@@ -1079,24 +1186,20 @@ export default function SignToTextPage() {
                 max={0.8}
                 step={0.05}
                 value={confidenceThreshold}
-                onChange={(event) =>
-                  setConfidenceThreshold(Number(event.target.value))
-                }
+                onChange={(event) => setConfidenceThreshold(Number(event.target.value))}
                 className="w-full accent-emerald-400"
               />
             </div>
           )}
 
           {recognitionMode === "manual" && (
-            <div
-              className={`flex items-center justify-between gap-3 p-2.5 ${insetCls}`}
-            >
+            <div className={`flex items-center justify-between gap-3 p-2.5 ${insetCls}`}>
               <span className="text-[11px] text-text-muted">
                 Record one sign, then stop.
               </span>
               <button
                 type="button"
-                onClick={toggleManualRecording}
+                onClick={() => toggleManualRecording()}
                 disabled={!cameraActive}
                 className={manualRecording ? softDangerBtn : softPrimaryBtn}
               >
@@ -1112,77 +1215,73 @@ export default function SignToTextPage() {
             </div>
           )}
 
-          {/* Prediction readout */}
-          <div className={`flex flex-col gap-2.5 p-3.5 ${insetCls}`}>
-            {prediction && prediction.detected ? (
-              <div className="space-y-3">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-2xl font-semibold tracking-tight text-text-primary">
-                      {prediction.label}
-                    </span>
-                    {prediction.flag && (
-                      <span
-                        className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                          prediction.low
-                            ? "bg-amber-400/15 text-amber-300"
-                            : "bg-emerald-500/15 text-emerald-300"
-                        }`}
-                      >
-                        {prediction.flag}
-                      </span>
-                    )}
-                  </div>
-                  <span className="font-mono text-sm font-semibold text-emerald-300">
-                    {Math.round(prediction.confidence * 100)}%
-                  </span>
-                </div>
-
+          {/* Body: simple readout OR detailed debug HUD, never both */}
+          {hudView === "simple" ? (
+            <div className={`px-3 py-2 ${insetCls}`}>
+              {prediction && prediction.detected ? (
                 <div className="space-y-1.5">
-                  {prediction.top5.slice(0, 3).map((item, idx) => (
-                    <div key={idx} className="space-y-1">
-                      <div className="flex justify-between text-[11px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="truncate text-lg font-semibold leading-tight tracking-tight text-text-primary">
+                        {prediction.label}
+                      </span>
+                      {prediction.flag && (
                         <span
-                          className={
-                            idx === 0
-                              ? "font-medium text-text-primary"
-                              : "text-text-secondary"
-                          }
-                        >
-                          {item.label}
-                        </span>
-                        <span
-                          className={`font-mono ${
-                            idx === 0 ? "text-emerald-300" : "text-text-muted"
+                          className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
+                            prediction.low
+                              ? "bg-amber-400/15 text-amber-300"
+                              : "bg-emerald-500/15 text-emerald-300"
                           }`}
                         >
-                          {Math.round(item.confidence * 100)}%
+                          {prediction.flag}
                         </span>
-                      </div>
-                      <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${
-                            idx === 0 ? "bg-emerald-400" : "bg-white/25"
-                          }`}
-                          style={{
-                            width: `${Math.round(item.confidence * 100)}%`,
-                          }}
-                        />
-                      </div>
+                      )}
                     </div>
-                  ))}
+                    <span className="shrink-0 font-mono text-xs font-semibold text-emerald-300">
+                      {Math.round(prediction.confidence * 100)}%
+                    </span>
+                  </div>
+
+                  <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                    <div
+                      className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+                      style={{
+                        width: `${Math.round(prediction.confidence * 100)}%`,
+                      }}
+                    />
+                  </div>
+
+                  {prediction.top5.length > 1 && (
+                    <div className="flex items-center gap-2 pt-0.5 text-[10px] text-text-muted">
+                      {prediction.top5.slice(1, 3).map((item, idx) => (
+                        <span
+                          key={idx}
+                          className="inline-flex min-w-0 items-center gap-1 truncate rounded bg-white/[0.04] px-1.5 py-0.5"
+                        >
+                          <span className="truncate text-text-secondary">
+                            {item.label}
+                          </span>
+                          <span className="font-mono">
+                            {Math.round(item.confidence * 100)}%
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
-            ) : (
-              <div className="py-3 text-center">
-                <p className="text-xs font-medium text-text-secondary">
+              ) : (
+                <p className="py-1.5 text-center text-[11px] font-medium text-text-secondary">
                   {cameraActive
                     ? "Raise hands above rest line to sign"
                     : "Camera is off"}
                 </p>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          ) : (
+            <div className={`p-3 ${insetCls}`}>
+              <V2DebugPanel embedded visible />
+            </div>
+          )}
         </div>
 
         {/* RIGHT-SIDE FLOATING TRANSLATION & SPEECH PANEL */}

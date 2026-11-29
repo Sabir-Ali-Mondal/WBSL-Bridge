@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import threading
 from pathlib import Path
 from typing import Optional
@@ -187,6 +188,11 @@ else:
 
     def _kernel_warmup():
         pass
+
+
+def kernel_warmup() -> None:
+    """Public alias used by the backend startup warmup."""
+    _kernel_warmup()
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -652,6 +658,9 @@ _base_w: Optional[np.ndarray] = None
 _classes: list[str] = []
 _active_pr: dict = dict(PR)
 _ready = False
+_features_dir: Optional[Path] = None
+_tuned_path: Optional[str] = None
+_part_map_path: Optional[str] = None
 
 RECOGNITION_SETTINGS = {
     "rule": "v2",
@@ -678,52 +687,53 @@ def get_recognition_config() -> dict:
             "dtw_n_content": DTW_N_CONTENT,
             "min_real_frames": MIN_REAL_FRAMES,
             "dtw_ready": _ready,
+            "part_names": list(_pmap["names"]) if _pmap else [],
+            "features_dir": str(_features_dir) if _features_dir else None,
+            "tuned_params_path": _tuned_path,
+            "part_map_path": _part_map_path,
+            "numba": _NUMBA_OK,
             "pr": dict(_active_pr),
             "part_w": dict(PART_W_DEFAULTS),
         }
 
 
-def _load_part_map(run_dir: Path, n_content: int) -> dict:
-    """Load cached part_map.json from model run dir, or fall back to single."""
-    pmap_file = run_dir / "part_map.json"
-    if not pmap_file.exists():
-        # Also try the model_training_zone copy
-        pmap_file = Path(__file__).resolve().parent.parent / "model_training_zone" / "part_map.json"
-
-    if pmap_file.exists():
+def _load_part_map(run_dir: Path, n_content: int) -> tuple[dict, Optional[str]]:
+    candidates: list[Path] = []
+    if os.environ.get("WBSL_DTW_PART_MAP"):
+        candidates.append(Path(os.environ["WBSL_DTW_PART_MAP"]))
+    candidates += [
+        run_dir / "part_map.json",
+        Path(__file__).resolve().parent.parent / "model_training_zone" / "part_map.json",
+    ]
+    for pmap_file in candidates:
+        if not pmap_file.exists():
+            continue
         try:
             raw = json.loads(pmap_file.read_text(encoding="utf-8"))
             if raw.get("mode") == "single" or raw.get("names") == ["ALL"]:
-                return _single_map(n_content)
+                return _single_map(n_content), str(pmap_file)
             pmap = _rebuild_from_groups(raw.get("groups", {}), n_content, "auto")
-            logger.info(f"[DTW] part map loaded from {pmap_file.name}: {pmap['names']}")
-            return pmap
+            logger.info(f"[DTW] part map loaded from {pmap_file}: {pmap['names']}")
+            return pmap, str(pmap_file)
         except Exception as exc:
-            logger.warning(f"[DTW] could not load part map ({exc}), using single-channel")
-
-    return _single_map(n_content)
+            logger.warning(f"[DTW] could not load part map {pmap_file} ({exc})")
+    logger.warning("[DTW] part_map.json NOT FOUND — falling back to SINGLE-CHANNEL DTW.")
+    return _single_map(n_content), None
 
 
 def init_engine(run_dir: Path, classes: list[str]) -> bool:
-    """
-    Load the PartBank for the given model run directory.
-    ``classes`` must be the ONNX classes list (same order).
-    Call this once from main.py after the ONNX session is loaded.
-
-    Returns True if the DTW bank loaded successfully.
-    """
     global _bank, _pmap, _base_w, _classes, _active_pr, _ready
-
+    global _features_dir, _tuned_path, _part_map_path
     if not _NUMBA_OK:
         logger.warning("[DTW] engine not initialised (numba missing).")
         return False
 
-    feature_dir = run_dir / "training_data" / "features"
+    env_feats = os.environ.get("WBSL_DTW_FEATURES_DIR")
+    feature_dir = Path(env_feats) if env_feats else run_dir / "training_data" / "features"
     if not feature_dir.is_dir():
         logger.warning(f"[DTW] no features dir at {feature_dir} — engine disabled.")
         return False
 
-    # Only load glosses that have .npy reference files
     available = {p.stem for p in feature_dir.glob("*.npy")}
     sign_classes = [c for c in classes if c in available]
     if not sign_classes:
@@ -732,43 +742,48 @@ def init_engine(run_dir: Path, classes: list[str]) -> bool:
 
     pr = dict(PR)
     part_mult: dict[str, float] = {}
-    for cand_tune in (
+    tuned_path: Optional[str] = None
+    tune_candidates: list[Path] = []
+    if os.environ.get("WBSL_DTW_TUNED"):
+        tune_candidates.append(Path(os.environ["WBSL_DTW_TUNED"]))
+    tune_candidates += [
         run_dir / "hybrid_v2_tuned.json",
         Path(__file__).resolve().parent.parent / "model_training_zone" / "hybrid_v2_tuned.json",
-    ):
-        if cand_tune.exists():
+    ]
+    for cand in tune_candidates:
+        if cand.exists():
             try:
-                blob = json.loads(cand_tune.read_text(encoding="utf-8"))
+                blob = json.loads(cand.read_text(encoding="utf-8"))
                 pr.update(blob.get("params", {}))
                 part_mult = blob.get("part_mult", {})
-                logger.info(f"[DTW] loaded tuned params from {cand_tune.name}")
+                tuned_path = str(cand)
+                logger.info(f"[DTW] loaded tuned params from {cand}")
                 break
             except Exception as exc:
-                logger.warning(f"[DTW] could not load {cand_tune.name}: {exc}")
+                logger.warning(f"[DTW] could not load {cand.name}: {exc}")
+    if tuned_path is None:
+        logger.warning("[DTW] no hybrid_v2_tuned.json found — using DEFAULT PR.")
 
-    pmap   = _load_part_map(run_dir, DTW_N_CONTENT)
-    names  = pmap["names"]
+    pmap, pmap_path = _load_part_map(run_dir, DTW_N_CONTENT)
+    if pmap.get("mode") == "single":
+        logger.warning("[DTW] SINGLE-CHANNEL DTW ACTIVE — v2 parity requires part_map.json.")
+    names = pmap["names"]
     base_w = np.array(
         [PART_W_DEFAULTS.get(n, 0.6) * float(part_mult.get(n, 1.0)) for n in names],
         np.float32,
     )
-
-    logger.info(f"[DTW] initialising PartBank for {len(sign_classes)} classes …")
+    logger.info(f"[DTW] features={feature_dir} | classes={len(sign_classes)} | channels={names}")
     try:
-        _kernel_warmup()   # JIT compile before we block on preload
+        _kernel_warmup()
         bank = PartBank(feature_dir, sign_classes, pmap, base_w, pr, preload=True)
     except Exception as exc:
         logger.error(f"[DTW] PartBank init failed: {exc}")
         return False
 
     with _lock:
-        _bank      = bank
-        _pmap      = pmap
-        _base_w    = base_w
-        _classes   = sign_classes
-        _active_pr = pr
-        _ready     = True
-
+        _bank, _pmap, _base_w = bank, pmap, base_w
+        _classes, _active_pr, _ready = sign_classes, pr, True
+        _features_dir, _tuned_path, _part_map_path = feature_dir, tuned_path, pmap_path
     logger.info("[DTW] engine ready.")
     return True
 
@@ -778,24 +793,18 @@ def is_ready() -> bool:
 
 
 def _hold_valid(arr: np.ndarray) -> np.ndarray:
-    """Forward-fill then backward-fill NaN frames along axis 0 (mirrors V1._hold_valid)."""
+    """Fill each invalid frame with the NEAREST valid frame (v2 parity)."""
     out = arr.copy()
-    F = len(out)
+    F = out.shape[0]
     if F == 0:
         return out
     flat = out.reshape(F, -1)
     valid = np.isfinite(flat).all(axis=1)
-    if not valid.any():
+    if valid.all() or not valid.any():
         return out
-    last = None
-    for i in range(F):
-        if valid[i]:
-            last = out[i].copy()
-        elif last is not None:
-            out[i] = last
-    first_idx = int(np.argmax(valid))
-    for i in range(first_idx):
-        out[i] = out[first_idx]
+    idx = np.flatnonzero(valid)
+    for i in np.flatnonzero(~valid):
+        flat[i] = flat[int(idx[np.argmin(np.abs(idx - i))])]
     return out
 
 
@@ -1094,12 +1103,6 @@ def hybrid_recognize(
     input_name: str,
     all_classes: list[str],
 ) -> dict:
-    """
-    Run the Part-Robust DTW + DL hybrid v2 recogniser on either a build_clip2()
-    dict or a (1, 64, 98) clip array.
-
-    Falls back to pure ONNX if the DTW bank is not ready.
-    """
     if isinstance(clip, dict):
         clip_arr = clip["feats"]
         variants = clip["variants"]
@@ -1115,92 +1118,107 @@ def hybrid_recognize(
         return _pure_onnx(clip_arr, onnx_session, input_name, all_classes)
 
     with _lock:
-        bank     = _bank
-        base_w   = _base_w.copy()
-        pr       = dict(_active_pr)
+        bank = _bank
+        base_w = _base_w.copy()
+        pr = dict(_active_pr)
         sign_cls = list(_classes)
 
-    # ── DL probabilities over ALL classes (with 4x TTA) ──────────────────
     variants = variants[:max(int(pr["tta"]), 1)]
     p_all, stab = _dl_probs(onnx_session, input_name, variants)
+    if len(p_all) != len(all_classes):
+        return _pure_onnx(clip_arr, onnx_session, input_name, all_classes)
 
-    # Restrict to sign classes the bank knows about
-    cls_index    = {c: i for i, c in enumerate(all_classes)}
+    cls_index = {c: i for i, c in enumerate(all_classes)}
     bank_indices = [cls_index[c] for c in sign_cls if c in cls_index]
     if not bank_indices:
         return _pure_onnx(clip_arr, onnx_session, input_name, all_classes)
 
-    p_bank = p_all[bank_indices]   # probabilities for the DTW classes
-
-    # ── query tensor & channel masks ─────────────────────────────────────
-    q_full = clip_arr[0]                       # (64, 98)
-    q = np.ascontiguousarray(
-        q_full[:, :DTW_N_CONTENT][:, bank.perm], np.float32)
-
+    q_full = clip_arr[0]
+    q = np.ascontiguousarray(q_full[:, :DTW_N_CONTENT][:, bank.perm], np.float32)
     qm, rel, fb = channel_masks(parts, bank.names, use_mask=bool(parts))
     if fb:
-        note = f"{note} | masks fell back to all frames" if note != "ok" else "masks fell back to all frames"
-    cw  = np.ascontiguousarray(base_w * rel, np.float32)
+        note = (f"{note} | masks fell back to all frames"
+                if note != "ok" else "masks fell back to all frames")
+    cw = np.ascontiguousarray(base_w * rel, np.float32)
     alpha = pr["alpha"]
-    beta  = pr["beta"]
+    beta = pr["beta"]
 
-    # ── DTW screen → candidate union ──────────────────────────────────────
-    dl_top_idx = [int(i) for i in np.argsort(-p_bank)[:pr["top_n"]]]
+    # v2 parity: DL top-N over ALL classes, screen top over bank classes,
+    # union in GLOBAL class space. Missing-ref candidates keep r = NaN.
+    dl_idx = [int(i) for i in np.argsort(-p_all)[:pr["top_n"]]]
     scr = bank.screen(q, qm, cw, alpha, beta)
-    scr_top = [int(i)
-               for i in np.argsort(np.where(np.isfinite(scr), scr, np.inf))
+    scr_top = [int(i) for i in np.argsort(np.where(np.isfinite(scr), scr, np.inf))
                if np.isfinite(scr[i])][:max(pr["screen_top"], 0)]
+    scr_global = [bank_indices[i] for i in scr_top]
+    U = dl_idx + [g for g in scr_global if g not in dl_idx]
+    cands = [all_classes[i] for i in U]
 
-    U     = dl_top_idx + [i for i in scr_top if i not in dl_top_idx]
-    cands = [sign_cls[i] for i in U]
-
-    # ── full DTW on candidates ────────────────────────────────────────────
     draw = bank.distances(q, cands, qm, cw)
-    rn   = bank.normalise(draw, cands)
-    W    = bank.weights(cands, cw)
+    rn = bank.normalise(draw, cands)
+    W = bank.weights(cands, cw)
     rch, rj = rn[:, :bank.P], rn[:, bank.P]
-    r       = _make_r(rch, rj, W, alpha, beta)
+    r = _make_r(rch, rj, W, alpha, beta)
 
-    # ── pass 1 decision → optional deep DTW + Chamfer tie-breaker ────────
-    ev   = dict(p=p_bank[U], r=r, n_dl=len(dl_top_idx), note=note)
+    p_c = p_all[U]
+    ev = dict(p=p_c, r=r, n_dl=len(dl_idx), note=note)
     dec0 = _decide(ev, pr, None, rule="v2")
     deep_r = None
     if dec0["want_deep"] and len(dec0["finalists"]) > 1:
-        deep_r = _deep_pair(
-            bank, q, qm, cw, alpha, beta, cands, pr, dec0["finalists"]
-        )
+        deep_r = _deep_pair(bank, q, qm, cw, alpha, beta, cands, pr, dec0["finalists"])
     dec = _decide(ev, pr, deep_r, rule="v2")
 
     win_cand = cands[dec["win"]]
     win_conf = float(dec["conf"])
-
     ranking = dec["ranking"]
     top_fused = max(float(dec["fused"][ranking[0]]), 1e-9) if ranking else 1.0
     top3 = [
         {
             "label": cands[i],
-            "confidence": float(np.clip(dec["fused"][i] / top_fused * win_conf if i != dec["win"] else win_conf, 0.0, 1.0)),
-            "dl_prob": float(p_bank[U[i]]),
+            "confidence": float(np.clip(
+                dec["fused"][i] / top_fused * win_conf if i != dec["win"] else win_conf,
+                0.0, 1.0)),
+            "dl_prob": float(p_c[i]),
         }
         for i in ranking[:3]
     ]
+    margin = float(p_c[dec["ranking"][0]] - p_c[dec["ranking"][1]]
+                   if len(ranking) > 1 else 1.0)
 
-    margin = float(
-        p_bank[U[dec["ranking"][0]]] - p_bank[U[dec["ranking"][1]]]
-        if len(ranking) > 1 else 1.0
-    )
+    p_used = np.asarray(ev["p"], np.float64)
+    rch_win = rch[dec["win"]]
+    debug = {
+        "rule": "v2",
+        "part_on": True,
+        "win": int(dec["win"]),
+        "candidates": list(cands),
+        "ranking": [int(i) for i in dec["ranking"]],
+        "dl_order": [int(i) for i in dec["dl_order"]],
+        "dtw_order": [int(i) for i in dec["dtw_order"]],
+        "fused": [float(v) for v in dec["fused"]],
+        "p": [float(v) for v in p_used],
+        "r": [float(v) if np.isfinite(v) else None for v in dec["r"]],
+        "part_names": list(bank.names),
+        "part_r": [float(v) if np.isfinite(v) else None for v in rch_win],
+        "p1": float(dec["p1"]),
+        "dl_margin": float(dec["dl_margin"]),
+        "d_margin": float(dec["d_margin"]),
+        "gap": float(dec["gap"]),
+        "deep": bool(dec["deep"]),
+        "mask_fallback": bool(fb),
+    }
 
     return {
-        "label":         win_cand,
-        "confidence":    win_conf,
-        "margin":        margin,
-        "top3":          top3,
-        "flag":          dec["flag"],
-        "low":           bool(dec["low"]),
-        "note":          note,
+        "label": win_cand,
+        "confidence": win_conf,
+        "margin": margin,
+        "top3": top3,
+        "flag": dec["flag"],
+        "low": bool(dec["low"]),
+        "note": note,
         "tta_stability": stab,
-        "r_best":        float(dec["r_best"]) if np.isfinite(dec["r_best"]) else None,
-        "dtw_active":    True,
+        "r_best": float(dec["r_best"]) if np.isfinite(dec["r_best"]) else None,
+        "dtw_active": True,
+        "debug": debug,
     }
 
 

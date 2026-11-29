@@ -1,96 +1,84 @@
 "use client";
-
 import React, { useEffect, useRef, useState } from "react";
 import { CheckCircle2, AlertCircle, Info } from "lucide-react";
+import { live } from "@/lib/liveStore";
 
-interface FramingWarningAreaProps {
-  cameraActive: boolean;
-  handsDetected?: number;
-  hasFace?: boolean;
-  detected?: boolean;
-  confidence?: number;
-}
+type Kind = "good" | "info" | "warning";
 
-export function FramingWarningArea({
-  cameraActive,
-  handsDetected = 0,
-  hasFace = true,
-  detected = false,
-  confidence = 0,
-}: FramingWarningAreaProps) {
-  const [currentMessage, setCurrentMessage] = useState<string>("Framing looks good.");
-  const [messageType, setMessageType] = useState<"good" | "info" | "warning">("good");
-
-  // Debounce / cooldown refs to prevent rapid flipping
-  const lastChangeTimeRef = useRef<number>(0);
-  const consecutiveMissRef = useRef<number>(0);
+export function FramingWarningArea({ cameraActive }: { cameraActive: boolean }) {
+  const [msg, setMsg] = useState("Framing looks good.");
+  const [kind, setKind] = useState<Kind>("good");
+  const missRef = useRef(0);
+  const lastChangeRef = useRef(0);
 
   useEffect(() => {
-    if (!cameraActive) {
-      setCurrentMessage("Camera offline");
-      setMessageType("info");
-      return;
-    }
+    if (!cameraActive) return;
+    const id = setInterval(() => {
+      const fresh = live.skeleton && performance.now() - live.skeletonAt < 600;
+      let next = "Framing looks good.";
+      let nextKind: Kind = "good";
 
-    const now = Date.now();
-    // Allow message updates at most once every 2000ms unless going from error to good
-    const elapsed = now - lastChangeTimeRef.current;
-
-    let candidateMessage = "Framing looks good.";
-    let candidateType: "good" | "info" | "warning" = "good";
-
-    if (!hasFace) {
-      consecutiveMissRef.current += 1;
-      if (consecutiveMissRef.current >= 3) {
-        candidateMessage = "Face may be outside the frame.";
-        candidateType = "warning";
-      }
-    } else {
-      consecutiveMissRef.current = 0;
-      if (handsDetected === 1) {
-        candidateMessage = "One hand may be outside the frame.";
-        candidateType = "info";
-      } else if (handsDetected === 0 && !detected) {
-        candidateMessage = "Try keeping your upper body in view.";
-        candidateType = "info";
+      if (!fresh) {
+        missRef.current += 1;
+        if (missRef.current >= 3) {
+          next = "Tracking lost — hold still.";
+          nextKind = "warning";
+        } else return;
+      } else if (!live.faceOk) {
+        missRef.current += 1;
+        if (missRef.current >= 3) {
+          next = "Face may be outside the frame.";
+          nextKind = "warning";
+        } else return;
       } else {
-        candidateMessage = "Framing looks good.";
-        candidateType = "good";
+        missRef.current = 0;
+        if (live.handsVisible === 1) {
+          next = "One hand not detected — keep both hands in view.";
+          nextKind = "info";
+        } else if (live.handsVisible === 0) {
+          next = "No hands detected — keep your upper body in view.";
+          nextKind = "info";
+        } else if (!live.raised) {
+          next = "Raise hands above the green line to sign.";
+          nextKind = "info";
+        }
       }
-    }
 
-    if (candidateMessage !== currentMessage && (elapsed > 2000 || candidateType === "good")) {
-      setCurrentMessage(candidateMessage);
-      setMessageType(candidateType);
-      lastChangeTimeRef.current = now;
-    }
-  }, [cameraActive, handsDetected, hasFace, detected, confidence, currentMessage]);
+      const now = Date.now();
+      if (
+        next !== msg &&
+        (now - lastChangeRef.current > 2000 || nextKind === "good")
+      ) {
+        setMsg(next);
+        setKind(nextKind);
+        lastChangeRef.current = now;
+      }
+    }, 250);
+    return () => clearInterval(id);
+  }, [cameraActive, msg]);
 
-  if (!cameraActive) {
-    return null;
-  }
+  if (!cameraActive) return null;
+  const cls =
+    kind === "good"
+      ? "bg-accent-primary/10 text-accent-primary"
+      : kind === "warning"
+      ? "bg-status-error/10 text-status-error"
+      : "bg-black/20 text-text-secondary";
 
-  // Borderless, same fills and corner radius as the rest of the workspace.
   return (
     <div
-      className={`flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs font-medium transition-colors duration-300 ${
-        messageType === "good"
-          ? "bg-accent-primary/10 text-accent-primary"
-          : messageType === "warning"
-          ? "bg-status-error/10 text-status-error"
-          : "bg-black/20 text-text-secondary"
-      }`}
+      className={`flex items-center gap-2.5 rounded-xl px-3.5 py-2.5 text-xs font-medium transition-colors duration-300 ${cls}`}
       role="status"
       aria-live="polite"
     >
-      {messageType === "good" ? (
+      {kind === "good" ? (
         <CheckCircle2 size={14} className="shrink-0" />
-      ) : messageType === "warning" ? (
+      ) : kind === "warning" ? (
         <AlertCircle size={14} className="shrink-0" />
       ) : (
         <Info size={14} className="shrink-0 text-text-muted" />
       )}
-      <span className="truncate">{currentMessage}</span>
+      <span className="truncate">{msg}</span>
     </div>
   );
 }

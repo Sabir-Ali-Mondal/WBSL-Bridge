@@ -110,7 +110,7 @@ def _suppress_c_stderr():
 with _suppress_c_stderr():
     _holistic = mp.solutions.holistic.Holistic(
         static_image_mode=False,
-        model_complexity=1,
+        model_complexity=0,
         smooth_landmarks=True,
         refine_face_landmarks=False,
         min_detection_confidence=0.5,
@@ -119,7 +119,7 @@ with _suppress_c_stderr():
     _hands_det = mp.solutions.hands.Hands(
         static_image_mode=True,
         max_num_hands=2,
-        min_detection_confidence=0.5,
+        min_detection_confidence=0.4,
     )
 
 

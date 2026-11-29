@@ -25,7 +25,9 @@ import difflib
 import json
 import re
 import struct
+import threading
 import unicodedata
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import cv2
@@ -42,9 +44,6 @@ from backend.extract import (
     MIN_SPAN_FRAMES,
     N_FEATURES,
     N_FRAMES,
-    complete_mask_single,
-    frame_features,
-    frame_in_use,
     process_holistic_frame,
     raise_state,
 )
@@ -83,6 +82,11 @@ SEQ_T = N_FRAMES
 FEATURE_WIDTH = N_FEATURES
 NON_SIGN_CLASSES = {"NONE", "BACKGROUND"}
 ACTIVE_MODEL_PATH = MODELS_DIR / "active_model.json"
+EMOTION_EVERY_N = int(os.environ.get("WBSL_EMOTION_EVERY_N", "0"))
+EMOTION_ON_SPAN_END = os.environ.get("WBSL_EMOTION_ON_SPAN_END", "1") == "1"
+
+# MediaPipe's module-level _holistic is shared by every session; serialize it.
+_HOLISTIC_LOCK = threading.Lock()
 
 
 def _find_classes_file(onnx_file, folder):
@@ -426,7 +430,32 @@ def _sync_model_globals():
 sign_catalog = _build_catalog()
 _sync_model_globals()
 
-app = FastAPI(title="WBSL Bridge Backend", version="0.2.0")
+
+def _warm_recognition():
+    """JIT-warm the DTW kernels and run one dummy recognition so the first
+    real sign is not slow (numba cache=True keeps this cheap)."""
+    try:
+        dtw_engine.kernel_warmup()
+        if REGISTRY.session is not None and REGISTRY.active_classes:
+            dummy = np.zeros((1, N_FRAMES, N_FEATURES), np.float32)
+            dtw_engine.hybrid_recognize(
+                dummy,
+                REGISTRY.session,
+                REGISTRY.input_name,
+                REGISTRY.active_classes,
+            )
+        print("[WBSL Backend] recognition warmup complete.")
+    except Exception as exc:
+        print(f"[WBSL Backend] recognition warmup skipped: {exc}")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    _warm_recognition()
+    yield
+
+
+app = FastAPI(title="WBSL Bridge Backend", version="0.2.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -749,13 +778,35 @@ def _span_duration(timestamps):
     return float(len(timestamps) * np.median(intervals))
 
 
-def _recognize_stream_clip(clip, emotion, hands_detected):
+def _recognize_stream_clip(clip, emotion, hands_detected, fps=None):
+    t0 = time.perf_counter()
     res = dtw_engine.hybrid_recognize(
         clip,
         REGISTRY.session,
         REGISTRY.input_name,
         REGISTRY.active_classes,
     )
+    infer_ms = (time.perf_counter() - t0) * 1000.0
+
+    dbg = res.get("debug") or {}
+    cands = dbg.get("candidates", [])
+    dl_top = " ".join(cands[i] for i in dbg.get("dl_order", [])[:5])
+    dtw_top = " ".join(cands[i] for i in dbg.get("dtw_order", [])[:5])
+    rb = res.get("r_best")
+    rb_txt = f"{rb:.2f}" if isinstance(rb, (int, float)) else "--"
+    fps_txt = (
+        f" | fps {fps:.1f}" if isinstance(fps, (int, float)) and fps else ""
+    )
+
+    # Mirrors dl_nondl_recognize_v2.py console output.
+    print(
+        f"[{time.strftime('%H:%M:%S')}] {res['label']} "
+        f"conf {res['confidence']*100:3.0f} | {res.get('flag')} | "
+        f"DL: {dl_top} | DTW: {dtw_top} | "
+        f"{infer_ms:.0f} ms | p1 {dbg.get('p1', 0)*100:3.0f}% "
+        f"rbest {rb_txt} | {res.get('note')}{fps_txt}"
+    )
+
     return {
         "ready": True,
         "label": res["label"],
@@ -772,10 +823,63 @@ def _recognize_stream_clip(clip, emotion, hands_detected):
         "tta_stability": res.get("tta_stability"),
         "r_best": res.get("r_best"),
         "dtw_active": res.get("dtw_active", False),
+        "infer_ms": round(infer_ms, 1),
+        "debug": res.get("debug"),
     }
 
 
-def _process_decoded_frame(
+def _pack_skeleton(frame_data: dict | None) -> dict | None:
+    """v2-parity skeleton: 8 pose points, 2x21 hand points, full face cache."""
+    if frame_data is None:
+        return None
+    pose = frame_data["pose"]
+    hands = frame_data["hands"]
+    face = frame_data["face"]
+    face_ok = bool(frame_data["face_ok"])
+
+    def _pt(arr):
+        if not np.isfinite(arr[0]) or not np.isfinite(arr[1]):
+            return None
+        return [round(float(arr[0]), 4), round(float(arr[1]), 4)]
+
+    # 0=LSH 1=RSH 2=LEL 3=REL 4=LWR 5=RWR 6=LHIP 7=RHIP  (v2 draws all 8)
+    pose_pts = [
+        [round(float(pose[i, 0]), 4), round(float(pose[i, 1]), 4), round(float(pose[i, 3]), 2)]
+        if np.isfinite(pose[i, 0]) and np.isfinite(pose[i, 1])
+        else None
+        for i in range(8)
+    ]
+    hand_pts = [
+        [_pt(hands[h, k]) for k in range(21)]
+        if np.isfinite(hands[h, 0, 0])
+        else None
+        for h in (0, 1)
+    ]
+    face_full = [_pt(p) for p in face] if face_ok else []
+    face_key = []
+    if face_ok and len(face) >= 21:
+        f_mouth = (
+            [round(float((face[19, 0] + face[20, 0]) / 2), 4), round(float((face[19, 1] + face[20, 1]) / 2), 4)]
+            if np.isfinite(face[19, 0]) and np.isfinite(face[20, 0])
+            else None
+        )
+        face_key = [_pt(face[0]), f_mouth, _pt(face[1])]
+
+    held = frame_data.get("held", np.zeros(2, bool))
+    return {
+        "pose": pose_pts,
+        "hands": hand_pts,
+        "face": face_key,
+        "face_full": face_full,
+        "face_ok": face_ok,
+        "hands_present": [bool(np.isfinite(hands[h, 0, 0])) for h in (0, 1)],
+        "held": [bool(held[0]), bool(held[1])],
+        "W": int(frame_data["W"]),
+        "H": int(frame_data["H"]),
+    }
+
+
+def _process_decoded_frame_inner(
     sess,
     fr: np.ndarray,
     mode: str,
@@ -786,30 +890,40 @@ def _process_decoded_frame(
     if sess.mode != mode:
         sess.reset(mode)
 
-    emotion = detect_emotion_from_frame(fr)
-    frame_data = process_holistic_frame(fr)
+    sess.emotion_tick += 1
+    emotion_fresh = bool(EMOTION_EVERY_N) and (
+        sess.emotion_tick % EMOTION_EVERY_N == 0
+    )
+    if emotion_fresh:
+        sess.last_emotion = detect_emotion_from_frame(fr)
+    sess._last_emotion_fresh = emotion_fresh
+    emotion = sess.last_emotion
+    with _HOLISTIC_LOCK:
+        frame_data = process_holistic_frame(fr)
+    skeleton = _pack_skeleton(frame_data)
     if frame_data is None:
         pose = hands = face = None
         in_use = np.zeros(2, dtype=bool)
-        features = np.zeros(N_FEATURES, np.float32)
+        features = None
         complete = False
         hands_detected = 0
         raised_now = False
-        lowered_now = False
+        lowered_now = True
+        sess._last_raised = False
     else:
         pose = frame_data["pose"]
         hands, held_flags = sess.hand_holder(pose, frame_data["hands"])
         frame_data["hands"] = hands
         frame_data["held"] = held_flags
+        skeleton = _pack_skeleton(frame_data)
         face = frame_data["face"]
         w_proc, h_proc = frame_data["W"], frame_data["H"]
         in_use = frame_data["in_use"]
-        features = frame_features(pose, hands, face, in_use, w_proc, h_proc, 0.0)
-        complete = complete_mask_single(
-            pose, hands, frame_data["face_ok"], in_use, w_proc, h_proc
-        )
+        features = None  # recomputed by build_clip2 at span end
+        complete = False
         hands_detected = int(in_use.sum())
         raised_now, lowered_now = raise_state(pose, w_proc, h_proc)
+        sess._last_raised = bool(raised_now)
 
     if mode == "manual":
         if recording:
@@ -825,6 +939,7 @@ def _process_decoded_frame(
                 "state": "SIGN",
                 "emotion": emotion,
                 "hands_detected": hands_detected,
+                "skeleton": skeleton,
             }
         if not sess.manual_recording:
             return {
@@ -833,6 +948,7 @@ def _process_decoded_frame(
                 "state": "IDLE",
                 "emotion": emotion,
                 "hands_detected": hands_detected,
+                "skeleton": skeleton,
             }
         sess.manual_recording = False
         frames_buf = list(sess.frames)
@@ -848,6 +964,7 @@ def _process_decoded_frame(
                 "detail": "span_too_short",
                 "emotion": emotion,
                 "hands_detected": hands_detected,
+                "skeleton": skeleton,
             }
         clip = dtw_engine.build_clip2(frames_buf, duration, n_tta=4)
         if clip is None:
@@ -858,12 +975,28 @@ def _process_decoded_frame(
                 "detail": "incomplete_span",
                 "emotion": emotion,
                 "hands_detected": hands_detected,
+                "skeleton": skeleton,
             }
-        return _recognize_stream_clip(clip, emotion, hands_detected)
+        if EMOTION_ON_SPAN_END:
+            emotion = detect_emotion_from_frame(fr) or emotion
+            sess.last_emotion = emotion
+            sess._last_emotion_fresh = True
+        res = _recognize_stream_clip(
+            clip, emotion, hands_detected,
+            fps=getattr(sess, "last_process_fps", None),
+        )
+        res["skeleton"] = skeleton
+        return res
 
+    prev_state = sess.state
     state = update_span_state(
         sess, raised_now, lowered_now, frame_data, features, complete, timestamp
     )
+    if state != prev_state or state == "SPAN_COMPLETE":
+        print(
+            f"[STREAM] {time.strftime('%H:%M:%S')} state={state} "
+            f"buf={len(sess.frames)} raised={raised_now} mode={mode}"
+        )
 
     if state == "SPAN_COMPLETE":
         frames_buf = list(sess.frames)
@@ -880,6 +1013,7 @@ def _process_decoded_frame(
                 "detail": "span_too_short",
                 "emotion": emotion,
                 "hands_detected": hands_detected,
+                "skeleton": skeleton,
             }
         clip = dtw_engine.build_clip2(frames_buf, duration, n_tta=4)
         if clip is None:
@@ -890,8 +1024,18 @@ def _process_decoded_frame(
                 "detail": "incomplete_span",
                 "emotion": emotion,
                 "hands_detected": hands_detected,
+                "skeleton": skeleton,
             }
-        return _recognize_stream_clip(clip, emotion, hands_detected)
+        if EMOTION_ON_SPAN_END:
+            emotion = detect_emotion_from_frame(fr) or emotion
+            sess.last_emotion = emotion
+            sess._last_emotion_fresh = True
+        res = _recognize_stream_clip(
+            clip, emotion, hands_detected,
+            fps=getattr(sess, "last_process_fps", None),
+        )
+        res["skeleton"] = skeleton
+        return res
 
     return {
         "ready": False,
@@ -900,7 +1044,24 @@ def _process_decoded_frame(
         "detail": "no_pose" if frame_data is None else None,
         "emotion": emotion,
         "hands_detected": hands_detected,
+        "skeleton": skeleton,
     }
+
+
+def _process_decoded_frame(sess, fr, mode, recording, timestamp) -> dict:
+    out = _process_decoded_frame_inner(sess, fr, mode, recording, timestamp)
+    sk = out.get("skeleton") or {}
+    present = sk.get("hands_present") or [False, False]
+    out["raised"] = bool(getattr(sess, "_last_raised", False))
+    out["face_ok"] = bool(sk.get("face_ok", False))
+    out["hands_visible"] = int(sum(1 for p in present if p))
+    out["hands_raised"] = int(out.get("hands_detected", 0))
+    out["rec_n"] = len(sess.frames)
+    out["rec_s"] = (
+        round(float(timestamp - sess.timestamps[0]), 2) if sess.timestamps else 0.0
+    )
+    out["emotion_fresh"] = bool(getattr(sess, "_last_emotion_fresh", False))
+    return out
 
 
 @app.post("/api/stream/frame")
@@ -1003,30 +1164,46 @@ async def stream_ws(websocket: WebSocket, session_id: str = "default"):
                 )
                 if fr is None:
                     return None
-                return _process_decoded_frame(
-                    sess,
-                    fr,
-                    item["mode"],
-                    item["recording"],
-                    item["capture_time"],
-                )
+                try:
+                    return _process_decoded_frame(
+                        sess,
+                        fr,
+                        item["mode"],
+                        item["recording"],
+                        item["capture_time"],
+                    )
+                except Exception as exc:
+                    import traceback
+                    traceback.print_exc()
+                    print(f"[STREAM] frame error: {exc}")
+                    return None
 
             result = await asyncio.to_thread(_run_one)
             if result is None:
-                continue
+                # Still reply, so the client's seq ledger advances instead of
+                # pinning pendingFramesRef at the ceiling forever.
+                result = {"ready": False, "state": sess.state, "detail": "frame_error"}
 
             now = time.perf_counter()
             dt = now - last_done
             last_done = now
             if 0.0 < dt < 2.0:
                 ema_proc_dt = 0.85 * ema_proc_dt + 0.15 * dt
+
             result["seq"] = item["seq"]
             result["process_fps"] = round(1.0 / max(ema_proc_dt, 1e-4), 1)
             result["dropped_frames"] = dropped
+            sess.last_process_fps = result["process_fps"]
+
             try:
                 await websocket.send_json(result)
-            except Exception:
+            except WebSocketDisconnect:
                 break
+            except Exception as send_exc:
+                # A serialization hiccup must not kill the stream; only a real
+                # disconnect stops it. The receiver's `closed` flag terminates
+                # the loop on genuine teardown.
+                print(f"[STREAM] send failed: {send_exc}")
 
     recv_task = asyncio.create_task(receiver())
     proc_task = asyncio.create_task(processor())

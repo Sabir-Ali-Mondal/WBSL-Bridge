@@ -41,6 +41,11 @@ class StreamSession:
         self.miss = 0
         self.manual_recording = False
         self.hand_holder = make_hand_holder(HOLD_MAX_AGE)
+        self.emotion_tick = 0
+        self.last_emotion = None
+        self._last_emotion_fresh = False
+        self.need_lower = False
+        self.last_process_fps = None
 
 
 SESSIONS: "OrderedDict[str, StreamSession]" = OrderedDict()
@@ -67,45 +72,48 @@ def update_span_state(
     raised_now: bool,
     lowered_now: bool,
     frame_data: dict | None,
-    feature_vec: np.ndarray,
-    is_complete: bool,
-    timestamp: float,
+    feature_vec: np.ndarray | None,
+    is_complete: bool = False,
+    timestamp: float = 0.0,
 ) -> str:
-    """Advance the v2 span state machine (hysteresis + max span) and return its state."""
+    """Advance the v2 span state machine (matches dl_nondl_recognize_v2.py).
+
+    Two app-only guards are added on top of the v2 logic; neither changes the
+    span constants or the decision math:
+
+    * time-based lowering — at low throughput, LOWER_CONFIRM_FRAMES can take
+      ~1.7 s, so a sustained partial lower (3 frames held for >= 0.55 s) also
+      closes the span;
+    * re-arm guard — after SPAN_COMPLETE the hand must lower once before a new
+      span can start, so a still-raised hand does not re-trigger instantly.
+    """
     sess.frame_index += 1
 
     if sess.state == "IDLE":
+        if sess.need_lower:
+            if lowered_now:
+                sess.need_lower = False
+            else:
+                return "IDLE"
         sess.pre_roll.append((frame_data, feature_vec, is_complete, timestamp))
-        pre_roll_window = (PRE_ROLL + RAISE_CONFIRM_FRAMES - 1) / REFERENCE_FPS
-        while (
-            len(sess.pre_roll) > 1
-            and timestamp - sess.pre_roll[0][3] > pre_roll_window + 1e-6
-        ):
-            sess.pre_roll.popleft()
         if raised_now:
-            if sess.up_started_at is None:
-                sess.up_started_at = timestamp
             sess.up_count += 1
-            if sess.up_count >= RAISE_CONFIRM_FRAMES or (
-                timestamp - sess.up_started_at + 1e-6
-                >= (RAISE_CONFIRM_FRAMES - 1) / REFERENCE_FPS
-            ):
-                sess.state = "SIGN"
-                sess.down_count = 0
-                sess.down_started_at = None
-                sess.span_t0 = timestamp
-                sess.frames = [fd for fd, _, _, _ in sess.pre_roll]
-                sess.features = [
-                    (i, feat, comp)
-                    for i, (_, feat, comp, _) in enumerate(sess.pre_roll)
-                ]
-                sess.timestamps = [ts for _, _, _, ts in sess.pre_roll]
-                sess.last_up_idx = len(sess.frames) - 1
-                sess.up_started_at = None
-                return "SIGN"
         elif lowered_now:
             sess.up_count = 0
+        if sess.up_count >= RAISE_CONFIRM_FRAMES:
+            sess.state = "SIGN"
+            sess.down_count = 0
+            sess.down_started_at = None
+            sess.span_t0 = timestamp
+            sess.frames = [fd for fd, _, _, _ in sess.pre_roll]
+            sess.features = [
+                (i, feat, comp)
+                for i, (_, feat, comp, _) in enumerate(sess.pre_roll)
+            ]
+            sess.timestamps = [ts for _, _, _, ts in sess.pre_roll]
+            sess.last_up_idx = len(sess.frames) - 1
             sess.up_started_at = None
+            return "SIGN"
         return "IDLE"
 
     sess.frames.append(frame_data)
@@ -118,29 +126,22 @@ def update_span_state(
         sess.down_count = 0
         sess.down_started_at = None
     elif lowered_now:
-        if sess.down_started_at is None:
+        if sess.down_count == 0:
             sess.down_started_at = timestamp
         sess.down_count += 1
 
     timed_out = (timestamp - sess.span_t0) >= MAX_SPAN_S
-    lowered_done = sess.down_count >= LOWER_CONFIRM_FRAMES or (
-        sess.down_started_at is not None
-        and timestamp - sess.down_started_at + 1e-6
-        >= (LOWER_CONFIRM_FRAMES - 1) / REFERENCE_FPS
-    )
+    lowered_done = sess.down_count >= LOWER_CONFIRM_FRAMES
+    if (
+        not lowered_done
+        and sess.down_count >= 3
+        and sess.down_started_at is not None
+        and (timestamp - sess.down_started_at) >= 0.55
+    ):
+        lowered_done = True
+
     if lowered_done or timed_out:
-        tail_time = (
-            sess.timestamps[sess.last_up_idx]
-            + KEEP_TAIL / REFERENCE_FPS
-            + 1e-6
-        )
-        end_idx = max(
-            sess.last_up_idx,
-            min(
-                int(np.searchsorted(sess.timestamps, tail_time, side="right")) - 1,
-                rel_idx,
-            ),
-        )
+        end_idx = min(sess.last_up_idx + KEEP_TAIL, rel_idx)
         sess.frames = sess.frames[: end_idx + 1]
         sess.features = sess.features[: end_idx + 1]
         sess.timestamps = sess.timestamps[: end_idx + 1]
@@ -149,5 +150,6 @@ def update_span_state(
         sess.down_count = 0
         sess.down_started_at = None
         sess.pre_roll.clear()
+        sess.need_lower = True
         return "SPAN_COMPLETE"
     return "SIGN"
