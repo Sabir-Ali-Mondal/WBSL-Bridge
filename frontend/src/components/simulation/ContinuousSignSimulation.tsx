@@ -5,9 +5,10 @@ import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
 import { RotateCcw } from "lucide-react";
 import { LandmarkSimulation } from "@/components/simulation/LandmarkSimulation";
+import { APP_CONFIG } from "@/lib/constants";
 import type { PosePoint } from "@/lib/pose";
 
-const API_BASE = "http://localhost:8200";
+const API_BASE = APP_CONFIG.apiUrl;
 
 interface LandmarkReplay {
   frames: number[][][];
@@ -45,7 +46,7 @@ async function fetchContinuousSequence(glosses: string[]): Promise<ReplaySequenc
   const entries = await Promise.all(
     uniqueGlosses.map(async (gloss) => {
       const { data } = await axios.get<LandmarkReplay>(
-        `${API_BASE}/api/simulation/frames`,
+        `${API_BASE}/simulation/frames`,
         { params: { label: gloss } },
       );
       if (!data.frames?.length) {

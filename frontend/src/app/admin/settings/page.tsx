@@ -2,7 +2,9 @@
 import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
-const API_BASE = "http://localhost:8200";
+import { APP_CONFIG } from "@/lib/constants";
+
+const API_BASE = APP_CONFIG.apiUrl;
 
 /**
  * Every row here is read from /api/system/health rather than written by hand.
@@ -14,7 +16,7 @@ const API_BASE = "http://localhost:8200";
 export default function AdminSettingsPage() {
   const { data: health } = useQuery({
     queryKey: ["health"],
-    queryFn: async () => (await axios.get(`${API_BASE}/api/system/health`)).data,
+    queryFn: async () => (await axios.get(`${API_BASE}/system/health`)).data,
     refetchInterval: 15000,
   });
 

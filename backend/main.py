@@ -84,7 +84,11 @@ SEQ_T = N_FRAMES
 FEATURE_WIDTH = N_FEATURES
 NON_SIGN_CLASSES = {"NONE", "BACKGROUND"}
 ACTIVE_MODEL_PATH = MODELS_DIR / "active_model.json"
-EMOTION_EVERY_N = int(os.environ.get("WBSL_EMOTION_EVERY_N", "0"))
+EMOTION_INTERVAL_SECONDS = float(
+    os.environ.get("WBSL_EMOTION_INTERVAL_SECONDS", "5")
+)
+if not math.isfinite(EMOTION_INTERVAL_SECONDS) or EMOTION_INTERVAL_SECONDS <= 0:
+    raise ValueError("WBSL_EMOTION_INTERVAL_SECONDS must be a positive number.")
 EMOTION_ON_SPAN_END = os.environ.get("WBSL_EMOTION_ON_SPAN_END", "1") == "1"
 
 # MediaPipe's module-level _holistic is shared by every session; serialize it.
@@ -892,12 +896,14 @@ def _process_decoded_frame_inner(
     if sess.mode != mode:
         sess.reset(mode)
 
-    sess.emotion_tick += 1
-    emotion_fresh = bool(EMOTION_EVERY_N) and (
-        sess.emotion_tick % EMOTION_EVERY_N == 0
+    now = time.monotonic()
+    emotion_fresh = (
+        sess.last_emotion_at is None
+        or now - sess.last_emotion_at >= EMOTION_INTERVAL_SECONDS
     )
     if emotion_fresh:
         sess.last_emotion = detect_emotion_from_frame(fr)
+        sess.last_emotion_at = now
     sess._last_emotion_fresh = emotion_fresh
     emotion = sess.last_emotion
     with _HOLISTIC_LOCK:
@@ -982,6 +988,7 @@ def _process_decoded_frame_inner(
         if EMOTION_ON_SPAN_END:
             emotion = detect_emotion_from_frame(fr) or emotion
             sess.last_emotion = emotion
+            sess.last_emotion_at = time.monotonic()
             sess._last_emotion_fresh = True
         res = _recognize_stream_clip(
             clip, emotion, hands_detected,
@@ -1031,6 +1038,7 @@ def _process_decoded_frame_inner(
         if EMOTION_ON_SPAN_END:
             emotion = detect_emotion_from_frame(fr) or emotion
             sess.last_emotion = emotion
+            sess.last_emotion_at = time.monotonic()
             sess._last_emotion_fresh = True
         res = _recognize_stream_clip(
             clip, emotion, hands_detected,

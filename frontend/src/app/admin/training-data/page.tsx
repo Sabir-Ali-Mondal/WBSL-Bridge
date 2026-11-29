@@ -4,8 +4,9 @@ import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
 import { ChevronLeft, ChevronRight, CircleCheck, CircleX, Search } from "lucide-react";
+import { APP_CONFIG } from "@/lib/constants";
 
-const API_BASE = "http://localhost:8200";
+const API_BASE = APP_CONFIG.apiUrl;
 const GLOSS_LIST_LIMIT = 1000;
 
 interface TrainingGloss {
@@ -228,7 +229,7 @@ export default function AdminTrainingDataPage() {
     queryFn: async () =>
       (
         await axios.get<TrainingGlossPage>(
-          `${API_BASE}/api/admin/model/training-data`,
+          `${API_BASE}/admin/model/training-data`,
           { params: { page: 1, limit: GLOSS_LIST_LIMIT, search, category, dialect } },
         )
       ).data,
@@ -249,7 +250,7 @@ export default function AdminTrainingDataPage() {
     queryFn: async () =>
       (
         await axios.get<TrainingClip>(
-          `${API_BASE}/api/admin/model/training-data/${encodeURIComponent(currentGloss)}/clips/${currentClipIndex}`,
+          `${API_BASE}/admin/model/training-data/${encodeURIComponent(currentGloss)}/clips/${currentClipIndex}`,
         )
       ).data,
     enabled: Boolean(currentGloss),

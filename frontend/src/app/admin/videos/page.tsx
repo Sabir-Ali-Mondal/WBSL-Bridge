@@ -4,8 +4,9 @@ import React from "react";
 import { useQuery } from "@tanstack/react-query";
 import axios from "axios";
 import { LandmarkSimulation } from "@/components/simulation/LandmarkSimulation";
+import { APP_CONFIG } from "@/lib/constants";
 
-const API_BASE = "http://localhost:8200";
+const API_BASE = APP_CONFIG.apiUrl;
 
 interface ModelSign {
   label: string;
@@ -23,7 +24,7 @@ export default function ModelSimulationPage() {
   const [active, setActive] = React.useState("");
   const { data, isLoading, isError } = useQuery({
     queryKey: ["coverage"],
-    queryFn: async () => (await axios.get(`${API_BASE}/api/coverage`)).data,
+    queryFn: async () => (await axios.get(`${API_BASE}/coverage`)).data,
   });
   const signs: ModelSign[] = data?.items ?? [];
   const current = signs.find((sign) => sign.label === active) ?? signs[0];
@@ -31,7 +32,7 @@ export default function ModelSimulationPage() {
   const { data: replay, isLoading: replayLoading, isError: replayError } = useQuery({
     queryKey: ["model-simulation", current?.label],
     queryFn: async () => (await axios.get<LandmarkReplay>(
-      `${API_BASE}/api/simulation/frames`,
+      `${API_BASE}/simulation/frames`,
       { params: { label: current!.label } },
     )).data,
     enabled: !!current,

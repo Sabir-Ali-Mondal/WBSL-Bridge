@@ -47,7 +47,6 @@ NORM_STD = np.array([0.229, 0.224, 0.225], dtype=np.float32)
 EMOTION_MIN_CONFIDENCE = 0.35
 
 _last_emotion = {"dominant": "neutral", "confidence": 1.0, "scores": {"neutral": 1.0}}
-_frame_counter = 0
 
 
 def _neutral_emotion() -> dict:
@@ -87,15 +86,11 @@ def predict_emotion(face_bgr: np.ndarray) -> dict:
 
 
 def detect_emotion_from_frame(frame_bgr: np.ndarray) -> dict:
-    """Run emotion inference every fourth frame, retrying continuously when neutral."""
-    global _frame_counter, _last_emotion
+    """Classify emotion in a frame; callers control the inference cadence."""
+    global _last_emotion
 
     if _vit_session is None or _face_mesh is None:
         return _neutral_emotion()
-
-    _frame_counter += 1
-    if _frame_counter % 4 != 0 and _last_emotion.get("dominant") != "neutral":
-        return _last_emotion
 
     try:
         height, width = frame_bgr.shape[:2]

@@ -4,8 +4,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { Cpu, RefreshCw, CheckCircle2 } from "lucide-react";
 import { toast } from "sonner";
+import { APP_CONFIG } from "@/lib/constants";
 
-const API_BASE = "http://localhost:8200";
+const API_BASE = APP_CONFIG.apiUrl;
 
 type ModelEntry = {
   run: string;
@@ -75,27 +76,27 @@ export default function AdminModelsPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["admin-models"],
     queryFn: async () =>
-      (await axios.get<RegistryResponse>(`${API_BASE}/api/admin/models`)).data,
+      (await axios.get<RegistryResponse>(`${API_BASE}/admin/models`)).data,
     refetchInterval: 15000,
   });
 
   const { data: report } = useQuery({
     queryKey: ["active-model-report", data?.active_path],
     queryFn: async () =>
-      (await axios.get<ModelReport>(`${API_BASE}/api/admin/model/report`)).data,
+      (await axios.get<ModelReport>(`${API_BASE}/admin/model/report`)).data,
     enabled: Boolean(data?.active_path),
   });
 
   const { data: confusion } = useQuery({
     queryKey: ["active-model-confusion", data?.active_path],
     queryFn: async () =>
-      (await axios.get<ConfusionReport>(`${API_BASE}/api/admin/model/confusion`)).data,
+      (await axios.get<ConfusionReport>(`${API_BASE}/admin/model/confusion`)).data,
     enabled: Boolean(data?.active_path),
   });
 
   const rescan = useMutation({
     mutationFn: async () =>
-      (await axios.post(`${API_BASE}/api/admin/models/rescan`)).data,
+      (await axios.post(`${API_BASE}/admin/models/rescan`)).data,
     onSuccess: () => {
       toast.success("Model folder re-scanned and reloaded");
       qc.invalidateQueries({ queryKey: ["admin-models"] });
@@ -106,7 +107,7 @@ export default function AdminModelsPage() {
 
   const activate = useMutation({
     mutationFn: async (path: string) =>
-      (await axios.post(`${API_BASE}/api/admin/models/activate`, { path })).data,
+      (await axios.post(`${API_BASE}/admin/models/activate`, { path })).data,
     onSuccess: (res) => {
       toast.success(
         `Serving ${res.active?.name ?? "model"} (${res.active?.classes ?? 0} classes)`

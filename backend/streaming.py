@@ -41,8 +41,8 @@ class StreamSession:
         self.miss = 0
         self.manual_recording = False
         self.hand_holder = make_hand_holder(HOLD_MAX_AGE)
-        self.emotion_tick = 0
         self.last_emotion = None
+        self.last_emotion_at = None
         self._last_emotion_fresh = False
         self.need_lower = False
         self.last_process_fps = None

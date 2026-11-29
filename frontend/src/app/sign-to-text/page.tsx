@@ -15,7 +15,6 @@ import {
   Delete,
   Plus,
   ShieldAlert,
-  Sparkles,
   SlidersHorizontal,
   ScanFace,
   Smartphone,
@@ -143,6 +142,26 @@ const EMOTION_ORDER = [
   "disgust",
   "neutral",
 ];
+
+const EMOTION_BADGE_CLASSES: Record<string, string> = {
+  happy: "border-amber-300/25 bg-[#111318] text-amber-200",
+  sad: "border-sky-300/25 bg-[#111318] text-sky-200",
+  angry: "border-rose-300/25 bg-[#111318] text-rose-200",
+  fear: "border-violet-300/25 bg-[#111318] text-violet-200",
+  surprise: "border-cyan-300/25 bg-[#111318] text-cyan-200",
+  disgust: "border-lime-300/25 bg-[#111318] text-lime-200",
+  neutral: "border-slate-300/20 bg-[#111318] text-slate-200",
+};
+
+const EMOTION_FACE_EMOJIS: Record<string, string> = {
+  happy: "😄",
+  sad: "😢",
+  angry: "😠",
+  fear: "😨",
+  surprise: "😲",
+  disgust: "🤢",
+  neutral: "😐",
+};
 
 function emotionScore(
   scores: Record<string, number> | undefined,
@@ -1022,10 +1041,6 @@ export default function SignToTextPage() {
     }
   };
 
-  const glossPreview = detectedHistory.length
-    ? buildGlossString(detectedHistory)
-    : "—";
-
   return (
     <div className="relative h-[100dvh] w-full p-2 sm:p-3">
       {!backendOnline && (
@@ -1436,6 +1451,20 @@ export default function SignToTextPage() {
         <aside className="relative z-30 mx-3 mb-3 flex flex-col justify-between gap-5 bg-transparent p-1 lg:absolute lg:bottom-3 lg:right-3 lg:top-3 lg:mx-0 lg:mb-0 lg:h-[calc(100%-1.5rem)] lg:w-[295px] lg:overflow-y-auto">
           <div className="flex flex-col gap-2.5">
             <div className="flex items-center justify-end gap-1.5">
+              {emotionSummary && (
+                <span
+                  title={`Detected emotion: ${emotionSummary.dominant}`}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize tracking-wide shadow-sm ${
+                    EMOTION_BADGE_CLASSES[emotionSummary.dominant.toLowerCase()] ??
+                    EMOTION_BADGE_CLASSES.neutral
+                  }`}
+                >
+                  <span aria-hidden="true">
+                    {EMOTION_FACE_EMOJIS[emotionSummary.dominant.toLowerCase()] ?? "😐"}
+                  </span>
+                  {emotionSummary.dominant}
+                </span>
+              )}
               <button
                 onClick={handleBackspace}
                 disabled={detectedHistory.length === 0}
@@ -1458,34 +1487,36 @@ export default function SignToTextPage() {
 
             {/* Recognized signs (anchored TOP) */}
             <div className={`flex flex-col gap-2.5 p-3.5 ${floatPanelCls}`}>
-            <div
-              ref={historyScrollRef}
-              className="w-full min-w-0 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent]"
-            >
-              {detectedHistory.length === 0 ? (
-                <span className="text-[11px] text-text-muted">
-                  Signs appear here as you sign.
-                </span>
-              ) : (
-                <div className="flex w-max items-center gap-1.5">
-                  {detectedHistory.map((s, idx) => (
-                    <button
-                      key={idx}
-                      onClick={() => {
-                        setDetectedHistory((prev) => prev.slice(0, idx));
-                        emotionCollectionActiveRef.current = false;
-                        resetEmotionCollection();
-                        setBengaliOutput("");
-                      }}
-                      title="Click to remove signs from here"
-                      className="shrink-0 whitespace-nowrap rounded-lg bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-text-primary transition-colors hover:bg-white/[0.15]"
-                    >
-                      {s.gloss}
-                    </button>
-                  ))}
+              <div className="flex min-w-0 items-center gap-2">
+                <div
+                  ref={historyScrollRef}
+                  className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent]"
+                >
+                  {detectedHistory.length === 0 ? (
+                    <span className="whitespace-nowrap text-[11px] text-text-muted">
+                      Signs appear here as you sign.
+                    </span>
+                  ) : (
+                    <div className="flex w-max items-center gap-1.5">
+                      {detectedHistory.map((s, idx) => (
+                        <button
+                          key={idx}
+                          onClick={() => {
+                            setDetectedHistory((prev) => prev.slice(0, idx));
+                            emotionCollectionActiveRef.current = false;
+                            resetEmotionCollection();
+                            setBengaliOutput("");
+                          }}
+                          title="Click to remove signs from here"
+                          className="shrink-0 whitespace-nowrap rounded-lg bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-text-primary transition-colors hover:bg-white/[0.15]"
+                        >
+                          {s.gloss}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </div>
 
             <div className="flex gap-1.5">
               <select
@@ -1515,24 +1546,6 @@ export default function SignToTextPage() {
               </button>
             </div>
 
-            {(detectedHistory.length > 0 || emotionSummary) && (
-              <div className="min-w-0 space-y-0.5 text-[10px] text-text-muted">
-                {detectedHistory.length > 0 && (
-                  <div className="truncate font-mono text-text-secondary">
-                    {glossPreview}
-                  </div>
-                )}
-                {emotionSummary && (
-                  <div>
-                    Tone:{" "}
-                    <span className="capitalize text-text-secondary">
-                      {emotionSummary.dominant}
-                    </span>{" "}
-                    · {Math.round(emotionSummary.confidence * 100)}%
-                  </div>
-                )}
-              </div>
-            )}
             </div>
           </div>
 

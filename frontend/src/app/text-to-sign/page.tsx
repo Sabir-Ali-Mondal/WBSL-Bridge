@@ -15,8 +15,9 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import axios from "axios";
+import { APP_CONFIG } from "@/lib/constants";
 
-const API_BASE = "http://localhost:8200";
+const API_BASE = APP_CONFIG.apiUrl;
 
 interface TextToSignResult {
   input_text: string;
@@ -341,7 +342,7 @@ export default function TextToSignPage() {
   // Fetch active vocabulary for dynamic samples
   useEffect(() => {
     axios
-      .get<{ glosses: string[] }>(`${API_BASE}/api/text-to-sign/vocabulary`)
+      .get<{ glosses: string[] }>(`${API_BASE}/text-to-sign/vocabulary`)
       .then((res) => {
         const glosses = res.data?.glosses || [];
         if (glosses.length > 0) {
@@ -521,7 +522,7 @@ export default function TextToSignPage() {
           language_probability?: number;
           engine?: string;
           status?: string;
-        }>(`${API_BASE}/api/stt`, formData, {
+        }>(`${API_BASE}/stt`, formData, {
           headers: { "Content-Type": "multipart/form-data" },
           timeout: 30000,
         });
@@ -853,7 +854,7 @@ export default function TextToSignPage() {
     let cancelled = false;
 
     axios
-      .get<{ glosses: string[] }>(`${API_BASE}/api/text-to-sign/vocabulary`)
+      .get<{ glosses: string[] }>(`${API_BASE}/text-to-sign/vocabulary`)
       .then(({ data }) => {
         if (!cancelled && data.glosses?.length) {
           setExampleSample(getRandomGlossSample(data.glosses));
@@ -900,7 +901,7 @@ export default function TextToSignPage() {
     if (useLlm) {
       try {
         const r = await axios.post<TextToSignResult>(
-          `${API_BASE}/api/text-to-sign/llm`,
+          `${API_BASE}/text-to-sign/llm`,
           { text }
         );
         if (callNonce !== apiCallNonceRef.current) return;
@@ -928,7 +929,7 @@ export default function TextToSignPage() {
 
     try {
       const res = await axios.post<TextToSignResult>(
-        `${API_BASE}/api/text-to-sign`,
+        `${API_BASE}/text-to-sign`,
         { text }
       );
       if (callNonce !== apiCallNonceRef.current) return;
@@ -940,9 +941,14 @@ export default function TextToSignPage() {
       } else {
         toast.info("No matching signs found in active model");
       }
-    } catch {
+    } catch (err: unknown) {
       if (callNonce !== apiCallNonceRef.current) return;
-      toast.error("Backend not responding. Start FastAPI server first.");
+      if (axios.isAxiosError(err) && err.response) {
+        const detail = err.response.data?.detail || err.message;
+        toast.error(`Could not generate signs: ${detail}`);
+      } else {
+        toast.error("Backend not responding. Start FastAPI server first.");
+      }
     } finally {
       if (callNonce === apiCallNonceRef.current) {
         setIsLoading(false);
