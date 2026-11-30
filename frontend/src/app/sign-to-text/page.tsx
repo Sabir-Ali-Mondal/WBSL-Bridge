@@ -32,6 +32,7 @@ import {
   ConversationNotesModal,
   type ConversationEntry,
 } from "@/components/notes/ConversationNotesModal";
+import { BackendStatus } from "@/components/status/BackendStatus";
 
 const API_BASE = "https://localhost:8200";
 const WS_BASE = "wss://localhost:8200";
@@ -1182,22 +1183,7 @@ export default function SignToTextPage() {
   return (
     <div className="relative h-[100dvh] w-full p-2 sm:p-3">
       <div className="fixed left-1/2 top-4 z-50 flex -translate-x-1/2 flex-col items-center gap-2">
-        {!backendOnline && (
-          <button
-            type="button"
-            onClick={() => {
-              void navigator.clipboard
-                ?.writeText("python -m backend.run --reload")
-                .then(() => toast.success("Start command copied"))
-                .catch(() => { });
-            }}
-            title="Backend is not running. Click to copy: python -m backend.run --reload"
-            className="flex items-center gap-2 rounded-md border border-status-error/30 bg-surface/90 px-4 py-2 text-xs font-medium text-status-error shadow-lg backdrop-blur-xl transition-colors hover:bg-status-error/20"
-          >
-            <span className="h-2 w-2 rounded-full bg-status-error" />
-            Backend offline
-          </button>
-        )}
+        <BackendStatus backendOnline={backendOnline} />
 
         {/* Certificate accept banner */}
         {certNeeded && (
