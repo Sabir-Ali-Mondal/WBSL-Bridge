@@ -16,18 +16,26 @@ import {
   Plus,
   ShieldAlert,
   SlidersHorizontal,
+  NotebookPen,
   ScanFace,
   Smartphone,
   QrCode,
   RefreshCw,
   X,
+  Square,
+  Circle,
 } from "lucide-react";
 import { toast } from "sonner";
 import axios from "axios";
 import { QRCodeSVG } from "qrcode.react";
+import {
+  ConversationNotesModal,
+  type ConversationEntry,
+} from "@/components/notes/ConversationNotesModal";
 
 const API_BASE = "https://localhost:8200";
 const WS_BASE = "wss://localhost:8200";
+const NOTES_STORAGE_KEY = "wbsl-conversation-notes";
 const CAPTURE_INTERVAL_MS = 33; // 30 FPS target
 const JPEG_QUALITY = 0.95;
 const MAX_PENDING_FRAMES = 3;
@@ -281,6 +289,45 @@ export default function SignToTextPage() {
     feature_width: 98,
   });
 
+  // Conversation Notes state
+  const [showNotes, setShowNotes] = useState(false);
+  const [notesRecording, setNotesRecording] = useState(false);
+  const [notesEntries, setNotesEntries] = useState<ConversationEntry[]>(
+    () => {
+      if (typeof window === "undefined") return [];
+      try {
+        const raw = window.localStorage.getItem(NOTES_STORAGE_KEY);
+        return raw ? (JSON.parse(raw) as ConversationEntry[]) : [];
+      } catch {
+        return [];
+      }
+    }
+  );
+  const notesRecordingRef = useRef(notesRecording);
+  const notesRecordNumberRef = useRef(0);
+  const detectedHistoryRef = useRef<DetectedSign[]>([]);
+  const lastSentGlossRef = useRef("");
+
+  useEffect(() => {
+    notesRecordingRef.current = notesRecording;
+  }, [notesRecording]);
+
+  useEffect(() => {
+    detectedHistoryRef.current = detectedHistory;
+  }, [detectedHistory]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      window.localStorage.setItem(
+        NOTES_STORAGE_KEY,
+        JSON.stringify(notesEntries)
+      );
+    } catch {
+      // storage full / unavailable — ignore
+    }
+  }, [notesEntries]);
+
   useEffect(() => {
     autoDetectRef.current = autoDetect;
   }, [autoDetect]);
@@ -348,7 +395,7 @@ export default function SignToTextPage() {
           setPickSign(items[0].label);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     return () => {
       cancelled = true;
@@ -472,7 +519,7 @@ export default function SignToTextPage() {
   };
 
   const closePhoneLink = () => {
-    try { phonePcRef.current?.close(); } catch {}
+    try { phonePcRef.current?.close(); } catch { }
     phonePcRef.current = null;
     const sig = phoneSigRef.current;
     if (sig) {
@@ -480,7 +527,7 @@ export default function SignToTextPage() {
         sig.onopen = null; sig.onmessage = null;
         sig.onerror = null; sig.onclose = null;
         sig.close();
-      } catch {}
+      } catch { }
     }
     phoneSigRef.current = null;
   };
@@ -537,7 +584,7 @@ export default function SignToTextPage() {
             return;
           }
           if (msg.type === "offer") {
-            try { phonePcRef.current?.close(); } catch {}
+            try { phonePcRef.current?.close(); } catch { }
             const pc = new RTCPeerConnection({ iceServers: [] });
             phonePcRef.current = pc;
             pc.onicecandidate = (e) => {
@@ -560,9 +607,9 @@ export default function SignToTextPage() {
             await pc.setLocalDescription(ans);
             send({ type: "answer", sdp: ans.sdp });
           } else if (msg.type === "candidate" && phonePcRef.current) {
-            try { await phonePcRef.current.addIceCandidate(msg.candidate as RTCIceCandidateInit); } catch {}
+            try { await phonePcRef.current.addIceCandidate(msg.candidate as RTCIceCandidateInit); } catch { }
           }
-        }).catch(() => {});
+        }).catch(() => { });
       };
     });
 
@@ -611,7 +658,7 @@ export default function SignToTextPage() {
         try {
           const list = await navigator.mediaDevices.enumerateDevices();
           setVideoDevices(list.filter((d) => d.kind === "videoinput"));
-        } catch {}
+        } catch { }
       }
 
       streamRef.current = stream;
@@ -711,6 +758,35 @@ export default function SignToTextPage() {
     setEmotionCounts(next);
   };
 
+  const commitExpectedInput = () => {
+    if (!notesRecordingRef.current) return;
+    const gloss = buildGlossString(detectedHistoryRef.current);
+    if (!gloss || gloss === lastSentGlossRef.current) return;
+    lastSentGlossRef.current = gloss;
+    notesRecordNumberRef.current += 1;
+    setNotesEntries((prev) => [
+      ...prev,
+      {
+        id:
+          typeof crypto !== "undefined" && "randomUUID" in crypto
+            ? crypto.randomUUID()
+            : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        aiInputGloss: gloss,
+        aiInputEmotion: null,
+        aiOutput: "",
+        failed: false,
+        kind: "expected",
+        recordNumber: notesRecordNumberRef.current,
+        timestamp: new Date().toISOString(),
+      },
+    ]);
+  };
+
+  const toggleNotesRecording = () => {
+    if (notesRecordingRef.current) commitExpectedInput();
+    setNotesRecording((v) => !v);
+  };
+
   const handleStreamAndSpeak = async () => {
     if (detectedHistory.length === 0 || isGenerating) {
       return;
@@ -723,6 +799,14 @@ export default function SignToTextPage() {
     const translationEmotion = summarizeEmotionCounts(emotionCountsRef.current);
     emotionCollectionActiveRef.current = false;
     resetEmotionCollection();
+
+    // Conversation Record: capture the EXACT payload sent to the AI
+    const recordGloss = buildGlossString(detectedHistory);
+    const recordEmotion = translationEmotion?.dominant ?? null;
+    const recordTimestamp = new Date().toISOString();
+    const shouldRecord = notesRecordingRef.current;
+    if (shouldRecord) lastSentGlossRef.current = recordGloss;
+    let recordFailed = false;
 
     try {
       const gloss = buildGlossString(detectedHistory);
@@ -769,9 +853,31 @@ export default function SignToTextPage() {
         }
       }
     } catch {
+      recordFailed = true;
       toast.error("Streaming failed — check LLM configuration in .env");
     } finally {
       setIsGenerating(false);
+    }
+
+    // Conversation Record: commit exactly what was sent to / returned by the AI
+    if (shouldRecord) {
+      notesRecordNumberRef.current += 1;
+      const outputText = full.trim();
+      setNotesEntries((prev) => [
+        ...prev,
+        {
+          id:
+            typeof crypto !== "undefined" && "randomUUID" in crypto
+              ? crypto.randomUUID()
+              : `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+          aiInputGloss: recordGloss,
+          aiInputEmotion: recordEmotion,
+          aiOutput: outputText,
+          failed: recordFailed || outputText.length === 0,
+          recordNumber: notesRecordNumberRef.current,
+          timestamp: recordTimestamp,
+        },
+      ]);
     }
 
     const text = full.trim();
@@ -849,6 +955,7 @@ export default function SignToTextPage() {
   };
 
   const handleClear = () => {
+    commitExpectedInput();
     setDetectedHistory([]);
     emotionCollectionActiveRef.current = false;
     resetEmotionCollection();
@@ -1032,8 +1139,8 @@ export default function SignToTextPage() {
       const detail = axios.isAxiosError(err)
         ? err.response?.data?.detail || err.message
         : err instanceof Error
-        ? err.message
-        : "Recognition request failed.";
+          ? err.message
+          : "Recognition request failed.";
       setRecognitionNotice(`Recognition unavailable: ${detail}`);
     } finally {
       isProcessingRef.current = false;
@@ -1041,45 +1148,77 @@ export default function SignToTextPage() {
     }
   };
 
+  /* Notes + Record: one bordered group, same feature */
+  const notesRecordGroup = (
+    <div className="flex items-center divide-x divide-white/[0.08] rounded-xl border border-white/[0.10] bg-[#0C0D10]/85 shadow-2xl backdrop-blur-xl">
+      <button
+        type="button"
+        onClick={() => setShowNotes(true)}
+        className="flex items-center gap-1.5 rounded-l-xl px-3 py-2 text-[11px] font-medium text-text-secondary transition-colors hover:bg-white/[0.06] hover:text-text-primary"
+        title="Conversation Notes"
+      >
+        <NotebookPen size={13} />
+        Notes
+      </button>
+      <button
+        type="button"
+        onClick={toggleNotesRecording}
+        className={`flex items-center gap-1.5 rounded-r-xl px-3 py-2 text-[11px] font-semibold transition-colors ${notesRecording
+          ? "bg-status-error/10 text-status-error hover:bg-status-error/20"
+          : "text-text-secondary hover:bg-white/[0.06] hover:text-text-primary"
+          }`}
+        title={
+          notesRecording
+            ? "Stop conversation record"
+            : "Start conversation record"
+        }
+      >
+        {notesRecording ? <Square size={12} /> : <Circle size={12} />}
+        Record
+      </button>
+    </div>
+  );
+
   return (
     <div className="relative h-[100dvh] w-full p-2 sm:p-3">
-      {!backendOnline && (
-        <button
-          type="button"
-          onClick={() => {
-            void navigator.clipboard
-              ?.writeText("python -m backend.run --reload")
-              .then(() => toast.success("Start command copied"))
-              .catch(() => {});
-          }}
-          title="Backend is not running. Click to copy: python -m backend.run --reload"
-          className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-full border border-status-error/30 bg-surface/90 px-4 py-2 text-xs font-medium text-status-error shadow-lg backdrop-blur-xl transition-colors hover:bg-status-error/20"
-        >
-          <span className="h-2 w-2 rounded-full bg-status-error" />
-          Backend offline
-        </button>
-      )}
+      <div className="fixed left-1/2 top-4 z-50 flex -translate-x-1/2 flex-col items-center gap-2">
+        {!backendOnline && (
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard
+                ?.writeText("python -m backend.run --reload")
+                .then(() => toast.success("Start command copied"))
+                .catch(() => { });
+            }}
+            title="Backend is not running. Click to copy: python -m backend.run --reload"
+            className="flex items-center gap-2 rounded-md border border-status-error/30 bg-surface/90 px-4 py-2 text-xs font-medium text-status-error shadow-lg backdrop-blur-xl transition-colors hover:bg-status-error/20"
+          >
+            <span className="h-2 w-2 rounded-full bg-status-error" />
+            Backend offline
+          </button>
+        )}
 
-      {/* Certificate accept banner */}
-      {certNeeded && (
-        <a
-          href={`${API_BASE}/api/system/health`}
-          target="_blank"
-          rel="noreferrer"
-          className="fixed bottom-4 right-4 z-50 flex items-center gap-2 rounded-full border border-amber-400/30 bg-surface/90 px-4 py-2 text-xs font-medium text-amber-300 shadow-lg backdrop-blur-xl"
-        >
-          <ShieldAlert size={13} />
-          Accept backend certificate, then reload
-        </a>
-      )}
+        {/* Certificate accept banner */}
+        {certNeeded && (
+          <a
+            href={`${API_BASE}/api/system/health`}
+            target="_blank"
+            rel="noreferrer"
+            className="flex items-center gap-2 rounded-md border border-amber-400/30 bg-surface/90 px-4 py-2 text-xs font-medium text-amber-300 shadow-lg backdrop-blur-xl"
+          >
+            <ShieldAlert size={13} />
+            Accept backend certificate, then reload
+          </a>
+        )}
+      </div>
 
       {/* IMMERSIVE WIDE-ANGLE CAMERA STAGE (FULL HEIGHT, EQUAL PADDING) */}
       <div
-        className={`relative flex h-full w-full flex-col overflow-hidden rounded-2xl ${
-          cameraSource === "phone" && cameraActive
-            ? "bg-black/90"
-            : "bg-white/[0.035]"
-        }`}
+        className={`relative flex h-full w-full flex-col overflow-hidden rounded-2xl ${cameraSource === "phone" && cameraActive
+          ? "bg-black/90"
+          : "bg-white/[0.035]"
+          }`}
       >
         {/* Hidden capture canvas for backend streaming */}
         <canvas ref={canvasRef} className="hidden" />
@@ -1090,11 +1229,9 @@ export default function SignToTextPage() {
           autoPlay
           playsInline
           muted
-          className={`absolute inset-0 h-full w-full ${
-            cameraSource === "phone" ? "object-contain" : "object-cover"
-          } ${videoMirrored ? "scale-x-[-1]" : ""} ${
-            cameraActive ? "" : "hidden"
-          }`}
+          className={`absolute inset-0 h-full w-full ${cameraSource === "phone" ? "object-contain" : "object-cover"
+            } ${videoMirrored ? "scale-x-[-1]" : ""} ${cameraActive ? "" : "hidden"
+            }`}
         />
 
         {/* MediaPipe Holistic Skeleton Overlay */}
@@ -1154,10 +1291,7 @@ export default function SignToTextPage() {
         <div className="pointer-events-none relative z-30 flex flex-col items-start gap-2.5 p-3 lg:absolute lg:left-3 lg:top-3 lg:max-w-[calc(100%-21rem)] lg:p-0">
           <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl bg-[#0C0D10]/85 px-3 py-1.5 backdrop-blur-xl shadow-2xl">
             {cameraActive ? (
-              <button
-                onClick={stopCamera}
-                className={softDangerBtn}
-              >
+              <button onClick={stopCamera} className={softDangerBtn}>
                 <CameraOff size={13} />
                 Stop
               </button>
@@ -1179,9 +1313,8 @@ export default function SignToTextPage() {
                   key={src}
                   type="button"
                   onClick={() => startCamera(src)}
-                  className={`${segBtnCls} ${
-                    cameraSource === src ? segActiveCls : segIdleCls
-                  }`}
+                  className={`${segBtnCls} ${cameraSource === src ? segActiveCls : segIdleCls
+                    }`}
                 >
                   {src === "pc" ? "PC cam" : "Phone"}
                 </button>
@@ -1204,23 +1337,24 @@ export default function SignToTextPage() {
               </button>
             )}
 
+            {/* Notes + Record group (small screens only) */}
+            <div className="lg:hidden">{notesRecordGroup}</div>
+
             <button
               type="button"
               onClick={() => setShowSkeleton((v) => !v)}
               aria-label={`Skeleton ${showSkeleton ? "On" : "Off"}`}
-              className={`${softPillBtn} px-2 ${
-                showSkeleton
-                  ? "border-accent-primary/30 bg-accent-primary/15 text-accent-primary"
-                  : ""
-              }`}
+              className={`${softPillBtn} px-2 ${showSkeleton
+                ? "border-accent-primary/30 bg-accent-primary/15 text-accent-primary"
+                : ""
+                }`}
               title={`Skeleton ${showSkeleton ? "On" : "Off"}`}
             >
               <img
                 src="/assets/skeletal-hand.svg"
                 alt=""
-                className={`h-4 w-4 object-contain brightness-0 invert transition-opacity ${
-                  showSkeleton ? "opacity-95" : "opacity-45"
-                }`}
+                className={`h-4 w-4 object-contain brightness-0 invert transition-opacity ${showSkeleton ? "opacity-95" : "opacity-45"
+                  }`}
               />
             </button>
 
@@ -1246,9 +1380,8 @@ export default function SignToTextPage() {
                           <span
                             key={name}
                             title={`${name} ${Math.round(score * 100)}%`}
-                            className={`w-[2.5px] rounded-sm ${
-                              isTop ? "bg-emerald-400" : "bg-white/25"
-                            }`}
+                            className={`w-[2.5px] rounded-sm ${isTop ? "bg-emerald-400" : "bg-white/25"
+                              }`}
                             style={{
                               height: `${Math.max(15, Math.round(score * 100))}%`,
                             }}
@@ -1273,11 +1406,10 @@ export default function SignToTextPage() {
 
         {/* BOTTOM-LEFT UNIFIED RECOGNITION PANEL (simple / detailed) */}
         <div
-          className={`relative z-30 mx-3 mb-3 flex flex-col lg:absolute lg:bottom-4 lg:left-4 lg:mx-0 lg:mb-0 ${
-            hudView === "detailed"
-              ? "gap-3 p-3.5 lg:w-[390px]"
-              : "gap-1.5 p-2.5 lg:w-[290px]"
-          } ${floatPanelCls}`}
+          className={`relative z-30 mx-3 mb-3 flex flex-col lg:absolute lg:bottom-4 lg:left-4 lg:mx-0 lg:mb-0 ${hudView === "detailed"
+            ? "gap-3 p-3.5 lg:w-[390px]"
+            : "gap-1.5 p-2.5 lg:w-[290px]"
+            } ${floatPanelCls}`}
         >
           {/* Header: view segs · auto-append · threshold */}
           <div className="flex flex-wrap items-center justify-between gap-1.5">
@@ -1288,9 +1420,8 @@ export default function SignToTextPage() {
                   key={view}
                   type="button"
                   onClick={() => setHudView(view)}
-                  className={`${segBtnCls} capitalize ${
-                    hudView === view ? segActiveCls : segIdleCls
-                  }`}
+                  className={`${segBtnCls} capitalize ${hudView === view ? segActiveCls : segIdleCls
+                    }`}
                 >
                   {view}
                 </button>
@@ -1306,16 +1437,14 @@ export default function SignToTextPage() {
                 aria-label="Auto-append"
                 title={`Auto-append ${autoDetect ? "on" : "off"}`}
                 onClick={() => setAutoDetect((v) => !v)}
-                className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${
-                  autoDetect
-                    ? "border-accent-primary/35 bg-accent-primary/15 text-accent-primary"
-                    : "border-white/[0.08] bg-white/[0.05] text-text-muted hover:bg-white/[0.1]"
-                }`}
+                className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${autoDetect
+                  ? "border-accent-primary/35 bg-accent-primary/15 text-accent-primary"
+                  : "border-white/[0.08] bg-white/[0.05] text-text-muted hover:bg-white/[0.1]"
+                  }`}
               >
                 <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    autoDetect ? "bg-accent-primary" : "bg-white/30"
-                  }`}
+                  className={`h-1.5 w-1.5 rounded-full ${autoDetect ? "bg-accent-primary" : "bg-white/30"
+                    }`}
                 />
                 Auto
               </button>
@@ -1324,11 +1453,10 @@ export default function SignToTextPage() {
               <button
                 type="button"
                 onClick={() => setShowThreshold((v) => !v)}
-                className={`flex shrink-0 items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] transition ${
-                  showThreshold
-                    ? "border-white/20 bg-white/[0.14] text-text-primary"
-                    : "border-white/[0.08] bg-white/[0.06] text-text-secondary hover:bg-white/[0.12]"
-                }`}
+                className={`flex shrink-0 items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] transition ${showThreshold
+                  ? "border-white/20 bg-white/[0.14] text-text-primary"
+                  : "border-white/[0.08] bg-white/[0.06] text-text-secondary hover:bg-white/[0.12]"
+                  }`}
                 title="Confidence threshold"
               >
                 <SlidersHorizontal size={10} />
@@ -1340,7 +1468,10 @@ export default function SignToTextPage() {
           {showThreshold && (
             <div className={`px-3 py-2.5 ${insetCls}`}>
               <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                <label htmlFor="confidence-threshold" className="text-text-secondary">
+                <label
+                  htmlFor="confidence-threshold"
+                  className="text-text-secondary"
+                >
                   Auto-append threshold ({contract.frames}f window)
                 </label>
                 <span className="font-mono font-semibold text-emerald-300">
@@ -1354,7 +1485,9 @@ export default function SignToTextPage() {
                 max={0.8}
                 step={0.05}
                 value={confidenceThreshold}
-                onChange={(event) => setConfidenceThreshold(Number(event.target.value))}
+                onChange={(event) =>
+                  setConfidenceThreshold(Number(event.target.value))
+                }
                 className="w-full accent-emerald-400"
               />
             </div>
@@ -1370,69 +1503,77 @@ export default function SignToTextPage() {
           {/* Body: simple readout OR detailed debug HUD, never both */}
           {hudView === "simple" ? (
             <div className={`px-3 py-2 ${insetCls}`}>
-              {prediction && prediction.detected ? (() => {
-                // Normalize bars relative to max score so winner always has widest bar
-                const allConfs = [prediction.confidence, ...prediction.top5.map((t) => t.confidence)];
-                const maxConf = Math.max(...allConfs, 0.01);
-                const winPct = Math.round((prediction.confidence / maxConf) * 100);
-                return (
-                  <div className="space-y-1.5">
-                    {/* Winner row */}
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-base font-semibold leading-tight tracking-tight text-text-primary">
-                          {prediction.label}
-                        </span>
-                        {prediction.flag && (
-                          <span
-                            className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${
-                              prediction.low
+              {prediction && prediction.detected ? (
+                (() => {
+                  // Normalize bars relative to max score so winner always has widest bar
+                  const allConfs = [
+                    prediction.confidence,
+                    ...prediction.top5.map((t) => t.confidence),
+                  ];
+                  const maxConf = Math.max(...allConfs, 0.01);
+                  const winPct = Math.round(
+                    (prediction.confidence / maxConf) * 100
+                  );
+                  return (
+                    <div className="space-y-1.5">
+                      {/* Winner row */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="truncate text-base font-semibold leading-tight tracking-tight text-text-primary">
+                            {prediction.label}
+                          </span>
+                          {prediction.flag && (
+                            <span
+                              className={`shrink-0 rounded-full px-1.5 py-0.5 text-[9px] font-medium ${prediction.low
                                 ? "bg-amber-400/15 text-amber-300"
                                 : "bg-emerald-500/15 text-emerald-300"
-                            }`}
-                          >
-                            {prediction.flag}
-                          </span>
-                        )}
+                                }`}
+                            >
+                              {prediction.flag}
+                            </span>
+                          )}
+                        </div>
+                        <span className="shrink-0 font-mono text-xs font-semibold text-emerald-300">
+                          {Math.round(prediction.confidence * 100)}%
+                        </span>
                       </div>
-                      <span className="shrink-0 font-mono text-xs font-semibold text-emerald-300">
-                        {Math.round(prediction.confidence * 100)}%
-                      </span>
-                    </div>
-                    <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                      <div
-                        className="h-full rounded-full bg-emerald-400 transition-all duration-300"
-                        style={{ width: `${winPct}%` }}
-                      />
-                    </div>
+                      <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                        <div
+                          className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+                          style={{ width: `${winPct}%` }}
+                        />
+                      </div>
 
-                    {/* Alternatives — inline, compact */}
-                    {prediction.top5.length > 1 && (
-                      <div className="space-y-1 pt-0.5">
-                        {prediction.top5.slice(1, 3).map((item, idx) => {
-                          const pct = Math.round((item.confidence / maxConf) * 100);
-                          return (
-                            <div key={idx} className="flex items-center gap-2">
-                              <span className="w-[90px] shrink-0 truncate text-[10px] text-text-muted">
-                                {item.label}
-                              </span>
-                              <div className="relative h-0.5 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
-                                <div
-                                  className="h-full rounded-full bg-white/25 transition-all duration-300"
-                                  style={{ width: `${pct}%` }}
-                                />
+                      {/* Alternatives — inline, compact */}
+                      {prediction.top5.length > 1 && (
+                        <div className="space-y-1 pt-0.5">
+                          {prediction.top5.slice(1, 3).map((item, idx) => {
+                            const pct = Math.round(
+                              (item.confidence / maxConf) * 100
+                            );
+                            return (
+                              <div key={idx} className="flex items-center gap-2">
+                                <span className="w-[90px] shrink-0 truncate text-[10px] text-text-muted">
+                                  {item.label}
+                                </span>
+                                <div className="relative h-0.5 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
+                                  <div
+                                    className="h-full rounded-full bg-white/25 transition-all duration-300"
+                                    style={{ width: `${pct}%` }}
+                                  />
+                                </div>
+                                <span className="w-7 shrink-0 text-right font-mono text-[10px] text-text-muted">
+                                  {Math.round(item.confidence * 100)}%
+                                </span>
                               </div>
-                              <span className="w-7 shrink-0 text-right font-mono text-[10px] text-text-muted">
-                                {Math.round(item.confidence * 100)}%
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                );
-              })() : (
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()
+              ) : (
                 <p className="py-1 text-center text-[11px] font-medium text-text-secondary">
                   {cameraActive
                     ? "Raise hands above rest line to sign"
@@ -1454,13 +1595,15 @@ export default function SignToTextPage() {
               {emotionSummary && (
                 <span
                   title={`Detected emotion: ${emotionSummary.dominant}`}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize tracking-wide shadow-sm ${
-                    EMOTION_BADGE_CLASSES[emotionSummary.dominant.toLowerCase()] ??
-                    EMOTION_BADGE_CLASSES.neutral
-                  }`}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize tracking-wide shadow-sm ${EMOTION_BADGE_CLASSES[
+                    emotionSummary.dominant.toLowerCase()
+                  ] ?? EMOTION_BADGE_CLASSES.neutral
+                    }`}
                 >
                   <span aria-hidden="true">
-                    {EMOTION_FACE_EMOJIS[emotionSummary.dominant.toLowerCase()] ?? "😐"}
+                    {EMOTION_FACE_EMOJIS[
+                      emotionSummary.dominant.toLowerCase()
+                    ] ?? "😐"}
                   </span>
                   {emotionSummary.dominant}
                 </span>
@@ -1518,34 +1661,33 @@ export default function SignToTextPage() {
                 </div>
               </div>
 
-            <div className="flex gap-1.5">
-              <select
-                value={pickSign}
-                onChange={(e) => setPickSign(e.target.value)}
-                className="min-w-0 flex-1 rounded-lg bg-black/35 px-3 py-1.5 text-[11px] text-text-primary [color-scheme:dark] focus:bg-black/50 focus:outline-none"
-              >
-                {catalog.map((c) => (
-                  <option
-                    key={c.label}
-                    value={c.label}
-                    className="bg-[#0C0D10] text-slate-100"
-                  >
-                    {c.label}{" "}
-                    {c.bengali_meaning ? `— ${c.bengali_meaning}` : ""}
-                  </option>
-                ))}
-              </select>
+              <div className="flex gap-1.5">
+                <select
+                  value={pickSign}
+                  onChange={(e) => setPickSign(e.target.value)}
+                  className="min-w-0 flex-1 rounded-lg bg-black/35 px-3 py-1.5 text-[11px] text-text-primary [color-scheme:dark] focus:bg-black/50 focus:outline-none"
+                >
+                  {catalog.map((c) => (
+                    <option
+                      key={c.label}
+                      value={c.label}
+                      className="bg-[#0C0D10] text-slate-100"
+                    >
+                      {c.label}{" "}
+                      {c.bengali_meaning ? `— ${c.bengali_meaning}` : ""}
+                    </option>
+                  ))}
+                </select>
 
-              <button
-                onClick={handleAddPick}
-                disabled={!pickSign}
-                className="inline-flex items-center gap-1 rounded-lg bg-white/[0.08] px-2.5 py-1.5 text-[11px] font-medium text-text-primary transition-colors hover:bg-white/[0.14] disabled:opacity-40"
-              >
-                <Plus size={11} />
-                Add
-              </button>
-            </div>
-
+                <button
+                  onClick={handleAddPick}
+                  disabled={!pickSign}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/[0.08] px-2.5 py-1.5 text-[11px] font-medium text-text-primary transition-colors hover:bg-white/[0.14] disabled:opacity-40"
+                >
+                  <Plus size={11} />
+                  Add
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1577,9 +1719,8 @@ export default function SignToTextPage() {
                     setTtsEngine("free");
                     setVoiceId("1");
                   }}
-                  className={`flex-1 ${segBtnCls} ${
-                    ttsEngine === "free" ? segActiveCls : segIdleCls
-                  }`}
+                  className={`flex-1 ${segBtnCls} ${ttsEngine === "free" ? segActiveCls : segIdleCls
+                    }`}
                 >
                   Edge TTS
                 </button>
@@ -1590,11 +1731,10 @@ export default function SignToTextPage() {
                       setShowTtsPremiumModal(true);
                     }
                   }}
-                  className={`flex-1 ${segBtnCls} ${
-                    ttsEngine === "elevenlabs"
-                      ? "bg-amber-400/20 text-amber-300"
-                      : segIdleCls
-                  }`}
+                  className={`flex-1 ${segBtnCls} ${ttsEngine === "elevenlabs"
+                    ? "bg-amber-400/20 text-amber-300"
+                    : segIdleCls
+                    }`}
                 >
                   ElevenLabs
                 </button>
@@ -1604,25 +1744,24 @@ export default function SignToTextPage() {
             <div className="grid grid-cols-2 gap-1.5">
               {(ttsEngine === "free"
                 ? [
-                    { id: "1", label: "Female · Nabanita" },
-                    { id: "2", label: "Male · Pradeep" },
-                  ]
+                  { id: "1", label: "Female · Nabanita" },
+                  { id: "2", label: "Male · Pradeep" },
+                ]
                 : [
-                    { id: "eleven_1", label: "Female · Sarah" },
-                    { id: "eleven_2", label: "Male · George" },
-                  ]
+                  { id: "eleven_1", label: "Female · Sarah" },
+                  { id: "eleven_2", label: "Male · George" },
+                ]
               ).map((v) => (
                 <button
                   key={v.id}
                   type="button"
                   onClick={() => setVoiceId(v.id)}
-                  className={`h-8 rounded-lg text-[11px] font-medium transition-colors ${
-                    voiceId === v.id
-                      ? ttsEngine === "free"
-                        ? "bg-accent-primary/15 text-accent-primary"
-                        : "bg-amber-400/20 text-amber-300"
-                      : "bg-white/[0.06] text-text-secondary hover:bg-white/10 hover:text-text-primary"
-                  }`}
+                  className={`h-8 rounded-lg text-[11px] font-medium transition-colors ${voiceId === v.id
+                    ? ttsEngine === "free"
+                      ? "bg-accent-primary/15 text-accent-primary"
+                      : "bg-amber-400/20 text-amber-300"
+                    : "bg-white/[0.06] text-text-secondary hover:bg-white/10 hover:text-text-primary"
+                    }`}
                 >
                   {v.label}
                 </button>
@@ -1659,7 +1798,26 @@ export default function SignToTextPage() {
             </button>
           </div>
         </aside>
+
+        {/* BOTTOM-MID: Notes + Record group (desktop) */}
+        <div className="pointer-events-auto absolute bottom-4 left-1/2 z-30 hidden -translate-x-1/2 lg:block">
+          {notesRecordGroup}
+        </div>
       </div>
+
+      <ConversationNotesModal
+        open={showNotes}
+        onClose={() => setShowNotes(false)}
+        recording={notesRecording}
+        entries={notesEntries}
+        onToggleRecording={toggleNotesRecording}
+        onNewConversation={() => {
+          notesRecordNumberRef.current = 0;
+          lastSentGlossRef.current = "";
+          setNotesEntries([]);
+          setNotesRecording(false);
+        }}
+      />
 
       {showQr && phoneLink && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
@@ -1687,8 +1845,8 @@ export default function SignToTextPage() {
               </p>
               <p className="text-[11px] text-text-muted">
                 Room {phoneLink.room} ·{" "}
-                {phoneLink.temporary ? "Temporary private link" : "Saved link"} ·{" "}
-                {phoneStatus}
+                {phoneLink.temporary ? "Temporary private link" : "Saved link"}{" "}
+                · {phoneStatus}
               </p>
             </div>
 
@@ -1706,7 +1864,7 @@ export default function SignToTextPage() {
                   void navigator.clipboard
                     ?.writeText(phoneLink.url)
                     .then(() => toast.success("Link copied"))
-                    .catch(() => {});
+                    .catch(() => { });
                 }}
                 className={`${softPillBtn} flex-1 justify-center`}
               >
