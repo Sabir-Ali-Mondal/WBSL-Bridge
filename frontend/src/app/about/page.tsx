@@ -2,35 +2,27 @@
 
 import React from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { PageContainer } from "@/components/layout/PageContainer";
 import {
-  Brain,
-  MessageSquareText,
-  Volume2,
   ShieldCheck,
-  Database,
   HelpCircle,
   Users,
   BookOpen,
-  Layers,
   Cpu,
-  Camera,
-  Hand,
-  Sparkles,
   AlertTriangle,
   CheckCircle2,
   XCircle,
-  Clock3,
   ArrowRight,
-  Globe,
-  WifiOff,
   Lock,
   ArrowUpRight,
+  Rocket,
+  Lightbulb,
+  Globe,
 } from "lucide-react";
 
 /* ─────────────────────────────────────────────────────────────
    SECTION WRAPPER — floating 3D card with mouse tilt + glare
+   (h-full + flex-col so side-by-side cards share one height)
    ───────────────────────────────────────────────────────────── */
 function Section({
   id,
@@ -74,7 +66,7 @@ function Section({
   return (
     <section
       id={id}
-      className="float-scene"
+      className="float-scene h-full"
       style={{ animationDelay: delay }}
     >
       <div
@@ -82,7 +74,7 @@ function Section({
         onPointerMove={handleMove}
         onPointerLeave={handleLeave}
         className={`
-          float-card relative rounded-xl border border-white/[0.08]
+          float-card relative flex h-full flex-col rounded-xl border border-white/[0.08]
           bg-white/[0.025] p-6 sm:p-8 backdrop-blur-sm
           ${className}
         `}
@@ -96,18 +88,20 @@ function Section({
 }
 
 /* ─────────────────────────────────────────────────────────────
-   SECTION HEADER — emerald accent bar + label
+   SECTION HEADER — accent icon + label
    ───────────────────────────────────────────────────────────── */
 function SectionHeader({
   icon: Icon,
   label,
   title,
   accent = "emerald",
+  badge,
 }: {
   icon: React.ComponentType<{ size?: number; className?: string }>;
   label: string;
   title: string;
   accent?: "emerald" | "blue" | "sky" | "violet";
+  badge?: string;
 }) {
   const accentMap = {
     emerald: "bg-emerald-400/10 text-emerald-400 border-emerald-400/20",
@@ -126,8 +120,15 @@ function SectionHeader({
         <Icon size={18} />
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
-          {label}
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
+            {label}
+          </div>
+          {badge && (
+            <span className="rounded border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300">
+              {badge}
+            </span>
+          )}
         </div>
         <h2 className="mt-0.5 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
           {title}
@@ -141,100 +142,46 @@ function SectionHeader({
    PAGE
    ───────────────────────────────────────────────────────────── */
 export default function AboutPage() {
-  const pipelineStages = [
-    {
-      id: "camera",
-      icon: Camera,
-      label: "CAMERA",
-      accent: "emerald" as const,
-      desc: "30 FPS webcam capture. MediaPipe Holistic extracts hand, 8-point pose and face landmarks.",
-    },
-    {
-      id: "recognition",
-      icon: Hand,
-      label: "RECOGNITION",
-      accent: "blue" as const,
-      desc: "98-dim shoulder-box feature vector → BiLSTM + Attention (64-frame temporal clips). Span-based auto-detection.",
-    },
-    {
-      id: "emotion",
-      icon: Sparkles,
-      label: "EMOTION",
-      accent: "violet" as const,
-      desc: "ViT-ONNX 7-class classifier, glasses-robust, ~30–50 ms. Supplementary affective context for Bengali tone.",
-    },
-    {
-      id: "nlg",
-      icon: Brain,
-      label: "BENGALI NLG",
-      accent: "emerald" as const,
-      desc: "NVIDIA Nemotron-3.5-Bolt-E4B-4GB (Gemma 4 E4B-it base + GRPO RL via NeMo Gym, offline) & Nemotron-3 Ultra 550B (online). 50-criteria anti-hallucination prompt.",
-    },
-    {
-      id: "stt",
-      icon: MessageSquareText,
-      label: "STT & VAD",
-      accent: "blue" as const,
-      desc: "HIMA-ASR ONNX INT8 with native Bengali script + Silero Neural VAD segmentation. Optional ElevenLabs Scribe.",
-    },
-    {
-      id: "tts",
-      icon: Volume2,
-      label: "TTS",
-      accent: "sky" as const,
-      desc: "edge-tts (online) → BanglaTTS (offline) automatic fallback. ElevenLabs premium option.",
-    },
-  ];
-
-  const accentDot: Record<string, string> = {
-    emerald: "bg-emerald-400",
-    blue: "bg-blue-400",
-    sky: "bg-sky-400",
-    violet: "bg-violet-400",
-  };
-
-  const accentText: Record<string, string> = {
-    emerald: "text-emerald-400",
-    blue: "text-blue-400",
-    sky: "text-sky-400",
-    violet: "text-violet-400",
-  };
-
-  const accentBorder: Record<string, string> = {
-    emerald: "border-emerald-400/20",
-    blue: "border-blue-400/20",
-    sky: "border-sky-400/20",
-    violet: "border-violet-400/20",
-  };
-
   const techStack = [
     {
       category: "Vision",
-      items: "MediaPipe Holistic 0.10.14 · OpenCV · ViT-ONNX",
+      items:
+        "MediaPipe Tasks Vision (browser worker) · MediaPipe + OpenCV (backend extraction)",
     },
     {
-      category: "ML",
-      items: "PyTorch · ONNX Runtime · BiLSTM + Attention (98-dim, 64-frame)",
+      category: "Recognition",
+      items:
+        "98-feature, 64-frame sequences · BiLSTM ONNX Runtime (CPU) + multi-view DTW hybrid · optional Numba acceleration",
     },
     {
-      category: "LLM",
-      items: "Nemotron-3-Ultra-550B (OpenRouter online) · NVIDIA Nemotron-3.5-Bolt-E4B-4GB (Gemma 4 E4B-it base + GRPO RL via NeMo / KoboldCpp offline)",
+      category: "Emotion",
+      items:
+        "Optional ViT ONNX classifier · available when models/emotion/vit_emotion.onnx is installed",
     },
     {
-      category: "STT",
-      items: "HIMA-ASR ONNX INT8 (native Bengali/English) · Silero VAD v6 · ElevenLabs Scribe",
+      category: "Language",
+      items:
+        "Gloss-to-Bengali NLG via configured OpenAI-compatible provider · AI_MODE selects online or offline endpoint",
     },
     {
-      category: "TTS",
-      items: "edge-tts · BanglaTTS (silero) · ElevenLabs eleven_v3",
+      category: "Speech",
+      items:
+        "HIMA ONNX + Silero VAD for local STT · edge-tts / BanglaTTS for TTS · optional ElevenLabs services",
+    },
+    {
+      category: "Avatar",
+      items:
+        "Active-model per-gloss landmark sequences · Three.js rendering with React Three Fiber",
     },
     {
       category: "Frontend",
-      items: "Next.js · TypeScript · Tailwind · shadcn/ui · Three.js",
+      items:
+        "Next.js 16 · React 19 · TypeScript · Tailwind CSS · TanStack Query · Zustand · Framer Motion · Recharts · Zod",
     },
     {
       category: "Backend",
-      items: "FastAPI · Python 3.11 · Single venv · .env AI_MODE",
+      items:
+        "FastAPI · Python · NumPy · OpenCV · MediaPipe · ONNX Runtime · REST, WebSocket, and server-sent events",
     },
   ];
 
@@ -280,65 +227,151 @@ export default function AboutPage() {
     },
   ];
 
-  const currentStatus = [
+  const solution = [
     {
-      label: "MediaPipe Stream",
-      desc: "Hand + 8-point pose + 19-point face at stable 30 FPS.",
+      title: "Collect the missing data",
+      desc: "A dedicated data collector tool and a field survey build the first continuous WBSL/ISL/BdSL dataset for West Bengal.",
+      accent: "emerald" as const,
     },
     {
-      label: "Emotion Detection",
-      desc: "ViT-ONNX 7-class classifier (glasses-robust).",
+      title: "Recognise robustly on CPU",
+      desc: "A multi-view DTW + BiLSTM hybrid runs on budget devices, with no GPU and no cloud needed for core recognition.",
+      accent: "blue" as const,
     },
     {
-      label: "98-dim Feature Extraction",
-      desc: "Shoulder-box coordinate system. 66 handshape + 12 palm + 4 wrist + …",
+      title: "Speak correct Bengali",
+      desc: "A constrained LLM turns recognised signs into grammatical Bengali text and voice, online or fully offline.",
+      accent: "violet" as const,
     },
     {
-      label: "BiLSTM + Attention",
-      desc: "sign_daily_lstm.onnx · Input (batch, 64, 98) · Span-based auto-detection.",
-    },
-    {
-      label: "Bengali NLG & TTS",
-      desc: "AI_MODE env variable · Dual-engine TTS.",
-    },
-    {
-      label: "3D Avatar Simulation",
-      desc: "Per-gloss avatar data · Three.js 3D rendering.",
+      title: "Communicate both ways",
+      desc: "Bengali text—or speech after transcription—is mapped to supported signs and replayed by a 3D avatar.",
+      accent: "sky" as const,
     },
   ];
 
-  const roadmap = [
+  const solutionAccent: Record<"emerald" | "blue" | "violet" | "sky", string> = {
+    emerald: "border-emerald-400/20 bg-emerald-400/[0.04]",
+    blue: "border-blue-400/20 bg-blue-400/[0.04]",
+    violet: "border-violet-400/20 bg-violet-400/[0.04]",
+    sky: "border-sky-400/20 bg-sky-400/[0.04]",
+  };
+
+  const solutionDot: Record<"emerald" | "blue" | "violet" | "sky", string> = {
+    emerald: "bg-emerald-400",
+    blue: "bg-blue-400",
+    violet: "bg-violet-400",
+    sky: "bg-sky-400",
+  };
+
+  const currentStatus = [
     {
-      num: 1,
-      label: "Expanded Sign Vocabulary",
-      desc: "Growing the training dataset with more WBSL-specific signs.",
-      active: true,
+      label: "Live sign recognition",
+      desc: "Camera capture streams to the backend over WebSocket; browser-landmark and server-extraction paths are supported.",
     },
     {
-      num: 2,
-      label: "WB Region Data Creation",
-      desc: "Dedicated data collector tool for the first continuous WBSL/ISL/BdSL dataset.",
-      active: true,
+      label: "Landmark and feature pipeline",
+      desc: "MediaPipe tracks hands, pose, and face; shoulder-normalized 98-value features are assembled into 64-frame model inputs.",
     },
     {
-      num: 3,
-      label: "Community Contributions",
-      desc: "Privacy-first landmark submission with human verification pipeline.",
-      active: false,
+      label: "Hybrid sign classifier",
+      desc: "BiLSTM ONNX scores are combined with multi-view DTW matching; inference uses the CPU execution provider.",
     },
     {
-      num: 4,
-      label: "Field Survey",
-      desc: "50+ field verification questions for real-world community data collection.",
-      active: true,
+      label: "Optional emotion recognition",
+      desc: "A 7-class ViT ONNX model can classify face crops when its model file is installed.",
     },
     {
-      num: 5,
-      label: "Unknown Sign Handling",
-      desc: "Full implementation of the Honesty Layer to prevent AI hallucination.",
-      active: false,
+      label: "Sign-to-Bengali output",
+      desc: "Recognized glosses feed streamed Bengali generation, followed by configurable text-to-speech.",
+    },
+    {
+      label: "Bengali-to-sign input",
+      desc: "Typed text or microphone transcription can be mapped to the active vocabulary, with optional LLM gloss planning and unsupported-concept reporting.",
+    },
+    {
+      label: "Avatar-based sign learning",
+      desc: "The /text-to-sign Learn Signs mode lets users search the active vocabulary and preview selected signs with the 3D avatar; generated sign sequences use the same playback system.",
+    },
+    {
+      label: "Training-data visualization",
+      desc: "The admin viewer browses archived clips and dialects, animates their feature-based skeleton frames, and shows active-model predictions and confidence.",
     },
   ];
+
+  type RoadmapStatus = "active" | "done" | "planned";
+
+  const roadmap: {
+    label: string;
+    desc: string;
+    status: RoadmapStatus;
+  }[] = [
+    {
+      label: "WBSL Data Collector Tool",
+      desc: "Dedicated data collector tool built for the first continuous WBSL/ISL/BdSL dataset.",
+      status: "done",
+    },
+    {
+      label: "Field Survey",
+      desc: "Survey completed — real-world community verification data collected.",
+      status: "done",
+    },
+    {
+      label: "Expanded Sign Vocabulary",
+      desc: "Growing the training dataset with more WBSL-specific signs.",
+      status: "active",
+    },
+    {
+      label: "Community Contributions",
+      desc: "Privacy-first landmark submission with human verification pipeline.",
+      status: "planned",
+    },
+  ];
+
+  const roadmapDot: Record<RoadmapStatus, string> = {
+    active: "bg-sky-400",
+    done: "bg-emerald-400",
+    planned: "bg-white/10",
+  };
+
+  const roadmapCard: Record<RoadmapStatus, string> = {
+    active: "border-sky-400/20 bg-sky-400/[0.04]",
+    done: "border-emerald-400/20 bg-emerald-400/[0.04]",
+    planned: "border-white/[0.08] bg-white/[0.02]",
+  };
+
+  const futurePlan = [
+    {
+      icon: HelpCircle,
+      title: "Unknown Sign Handling",
+      desc: "Honesty layer for signs outside the vocabulary: the system reports “Not sure” with tentative candidates instead of forcing a classification.",
+      accent: "violet" as const,
+    },
+    {
+      icon: ShieldCheck,
+      title: "Community Data Collection",
+      desc: "Build a privacy-first contribution and human-review workflow. The existing admin training-data viewer can help reviewers inspect animated samples and model predictions once submissions are connected; contribution intake and review are not implemented yet.",
+      accent: "sky" as const,
+    },
+    {
+      icon: Globe,
+      title: "Pan-India Regional Sign Languages",
+      desc: "The same data collector tool can be reused across India to build datasets for other regional sign languages, WBSL included.",
+      accent: "emerald" as const,
+    },
+    {
+      icon: BookOpen,
+      title: "Per-sign visual references",
+      desc: "Add an image, looping GIF, or short reference video for each sign in the Learn Signs area, alongside avatar playback, to make handshape and movement easier to understand.",
+      accent: "violet" as const,
+    },
+  ];
+
+  const futureAccent: Record<"violet" | "sky" | "emerald", string> = {
+    violet: "border-violet-400/20 bg-violet-400/[0.04] text-violet-400",
+    sky: "border-sky-400/20 bg-sky-400/[0.04] text-sky-400",
+    emerald: "border-emerald-400/20 bg-emerald-400/[0.04] text-emerald-400",
+  };
 
   return (
     <main className="relative min-h-screen w-full overflow-hidden bg-background">
@@ -445,53 +478,28 @@ export default function AboutPage() {
               </span>
             </div>
 
-            <div className="grid gap-8 lg:grid-cols-[1.1fr_0.9fr] lg:items-end">
-              <div>
-                {/* Project Title */}
-                <h1 className="text-[2.5rem] font-extrabold leading-[1.05] tracking-[-0.03em] text-white sm:text-[3.5rem] md:text-[4rem] lg:text-[3.5rem] xl:text-[4.5rem]">
-                  WBSL Bridge
-                </h1>
-                
-                {/* Academic Title */}
-                <p className="mt-5 max-w-3xl text-[15px] leading-relaxed text-slate-300 sm:text-[17px]">
-                  <span className="font-semibold text-white">WBSL Bridge:</span> Intent-Aware Bidirectional Sign Language Communication for the Deaf Community of West Bengal with Unknown Sign Handling and Community-Driven Growth
-                </p>
-              </div>
+            <div>
+              {/* Project Title */}
+              <h1 className="text-[2.5rem] font-extrabold leading-[1.05] tracking-[-0.03em] text-white sm:text-[3.5rem] md:text-[4rem] xl:text-[4.5rem]">
+                WBSL Bridge
+              </h1>
 
-              {/* Tag cloud */}
-              <div className="flex flex-wrap gap-2 lg:justify-end">
-                {[
-                  { t: "WBSL · ISL · BdSL", c: "emerald" },
-                  { t: "Bengali ↔ Sign", c: "blue" },
-                  { t: "Unknown Sign Honesty", c: "violet" },
-                  { t: "Privacy-First", c: "sky" },
-                  { t: "CPU-Only", c: "emerald" },
-                  { t: "Offline-Capable", c: "blue" },
-                ].map((tag) => (
-                  <span
-                    key={tag.t}
-                    className={`
-                      inline-flex items-center gap-1.5
-                      rounded-md border px-2.5 py-1
-                      text-[11px] font-medium
-                      ${accentBorder[tag.c]}
-                      bg-white/[0.03] text-slate-200
-                    `}
-                  >
-                    <span className={`h-1.5 w-1.5 rounded-full ${accentDot[tag.c]}`} />
-                    {tag.t}
-                  </span>
-                ))}
-              </div>
+              {/* Academic Title */}
+              <p className="mt-5 max-w-3xl text-[15px] leading-relaxed text-slate-300 sm:text-[17px]">
+                <span className="font-semibold text-white">WBSL Bridge:</span> Intent-Aware Bidirectional Sign Language Communication for the Deaf Community of West Bengal with Unknown Sign Handling and Community-Driven Growth
+              </p>
             </div>
 
             {/* Quick nav */}
             <nav className="flex flex-wrap gap-x-5 gap-y-2 border-t border-white/[0.08] pt-5 text-[12px] font-medium text-slate-400">
               {[
                 ["Problem", "#problem"],
+                ["Gaps", "#gaps"],
+                ["Solution", "#solution"],
                 ["Status", "#status"],
-                ["Architecture", "#architecture"],
                 ["Stack", "#stack"],
+                ["Flow", "#flow"],
+                ["Communication", "#communication"],
                 ["Team", "#team"],
               ].map(([label, href]) => (
                 <a
@@ -525,9 +533,8 @@ export default function AboutPage() {
               mixed. An exhaustive search confirmed the following:
             </p>
 
-            {/* Asymmetric 2/3 + 1/3 grid — feels hand-built */}
             <div className="mt-6 grid gap-4 lg:grid-cols-[2fr_1fr]">
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="grid auto-rows-fr grid-cols-1 gap-2 sm:grid-cols-2">
                 {[
                   "Zero systems handling continuous signs for WB region",
                   "Zero tools supporting mixed WBSL/ISL/BdSL signing",
@@ -539,14 +546,14 @@ export default function AboutPage() {
                   <div
                     key={item}
                     className="
-                      flex items-start gap-2.5 rounded-lg
+                      flex items-center gap-2.5 rounded-lg
                       border border-white/[0.08] bg-white/[0.02]
                       px-3 py-2.5
                     "
                   >
                     <XCircle
                       size={14}
-                      className="mt-0.5 shrink-0 text-rose-400/80"
+                      className="shrink-0 text-rose-400/80"
                     />
                     <span className="text-[12.5px] leading-snug text-slate-300">
                       {item}
@@ -555,10 +562,11 @@ export default function AboutPage() {
                 ))}
               </div>
 
-              {/* Pull quote — editorial feel */}
+              {/* Pull quote */}
               <aside
                 className="
-                  relative rounded-lg border-l-2 border-emerald-400/40
+                  relative flex flex-col justify-center rounded-lg
+                  border-l-2 border-emerald-400/40
                   bg-emerald-400/[0.04] p-4
                 "
               >
@@ -575,111 +583,8 @@ export default function AboutPage() {
             </div>
           </Section>
 
-          {/* ───────────────── STATUS + ROADMAP (split) ───────────────── */}
-          <div
-            id="status"
-            className="grid gap-6 lg:grid-cols-[1.15fr_0.85fr]"
-          >
-            {/* Current status */}
-            <Section>
-              <SectionHeader
-                icon={CheckCircle2}
-                label="Shipped"
-                title="Current Implementation Status"
-                accent="emerald"
-              />
-              <ul className="space-y-2">
-                {currentStatus.map((item) => (
-                  <li
-                    key={item.label}
-                    className="
-                      group flex items-start gap-3
-                      rounded-lg border border-white/[0.08]
-                      bg-white/[0.02] px-3.5 py-3
-                      transition-colors hover:border-emerald-400/30
-                      hover:bg-white/[0.04]
-                    "
-                  >
-                    <span
-                      className="
-                        mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center
-                        rounded-full bg-emerald-400/15 text-emerald-400
-                      "
-                    >
-                      <CheckCircle2 size={12} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[13px] font-semibold text-slate-100">
-                        {item.label}
-                      </div>
-                      <div className="mt-0.5 text-[12px] leading-relaxed text-slate-400">
-                        {item.desc}
-                      </div>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </Section>
-
-            {/* Roadmap */}
-            <Section>
-              <SectionHeader
-                icon={ArrowRight}
-                label="In progress"
-                title="Roadmap"
-                accent="sky"
-              />
-              <ol className="relative space-y-3 border-l border-white/[0.08] pl-5">
-                {roadmap.map((item) => (
-                  <li key={item.num} className="relative">
-                    {/* Timeline dot */}
-                    <span
-                      className={`
-                        absolute -left-[27px] top-1
-                        flex h-4 w-4 items-center justify-center
-                        rounded-full border-2 border-background
-                        ${
-                          item.active
-                            ? "bg-sky-400"
-                            : "bg-white/10"
-                        }
-                      `}
-                    />
-                    <div
-                      className={`
-                        rounded-lg border px-3.5 py-3
-                        ${
-                          item.active
-                            ? "border-sky-400/20 bg-sky-400/[0.04]"
-                            : "border-white/[0.08] bg-white/[0.02]"
-                        }
-                      `}
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="text-[11px] font-mono font-bold text-slate-400">
-                          0{item.num}
-                        </span>
-                        <span className="text-[13px] font-semibold text-slate-100">
-                          {item.label}
-                        </span>
-                        {item.active && (
-                          <span className="ml-auto rounded border border-sky-400/30 bg-sky-400/10 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-sky-300">
-                            Active
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-[12px] leading-relaxed text-slate-400">
-                        {item.desc}
-                      </p>
-                    </div>
-                  </li>
-                ))}
-              </ol>
-            </Section>
-          </div>
-
           {/* ───────────────── RESEARCH GAPS ───────────────── */}
-          <Section>
+          <Section id="gaps">
             <SectionHeader
               icon={HelpCircle}
               label="Research"
@@ -691,7 +596,7 @@ export default function AboutPage() {
               completely open.
             </p>
 
-            <div className="grid gap-2.5 sm:grid-cols-2">
+            <div className="grid auto-rows-fr gap-2.5 sm:grid-cols-2">
               {gaps.map((gap) => (
                 <div
                   key={gap.id}
@@ -740,87 +645,33 @@ export default function AboutPage() {
             </div>
           </Section>
 
-          {/* ───────────────── ARCHITECTURE ───────────────── */}
-          <Section id="architecture">
+          {/* ───────────────── SOLUTION ───────────────── */}
+          <Section id="solution">
             <SectionHeader
-              icon={Layers}
-              label="Pipeline"
-              title="System Architecture"
-              accent="blue"
+              icon={Lightbulb}
+              label="Our Answer"
+              title="The Solution: WBSL Bridge"
+              accent="emerald"
             />
+            <p className="mb-5 max-w-3xl text-sm leading-relaxed text-slate-300">
+              WBSL Bridge closes these gaps with a low-resource, CPU-only,
+              offline-capable system that works in both directions between sign
+              and Bengali.
+            </p>
 
-            {/* Pipeline — vertical flow with connecting line */}
-            <div className="relative space-y-2">
-              <div className="absolute left-[22px] top-4 bottom-4 w-px bg-gradient-to-b from-emerald-400/30 via-blue-400/30 to-violet-400/30" />
-              {pipelineStages.map((stage, i) => (
-                <div
-                  key={stage.id}
-                  className="relative flex items-start gap-4 rounded-lg border border-white/[0.08] bg-white/[0.02] p-4 transition-colors hover:bg-white/[0.04]"
-                >
-                  <div
-                    className={`
-                      relative z-10 flex h-11 w-11 shrink-0 items-center justify-center
-                      rounded-lg border ${accentBorder[stage.accent]}
-                      bg-background ${accentText[stage.accent]}
-                    `}
-                  >
-                    <stage.icon size={18} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`text-[11px] font-mono font-bold uppercase tracking-wider ${accentText[stage.accent]}`}
-                      >
-                        {stage.label}
-                      </span>
-                      <span className="text-[10px] font-mono text-slate-500">
-                        STAGE {i + 1}/{pipelineStages.length}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[12.5px] leading-relaxed text-slate-300">
-                      {stage.desc}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Key innovations — 2x2 asymmetric */}
-            <div className="mt-8 grid gap-3 sm:grid-cols-2">
-              {[
-                {
-                  title: "98-dim Shoulder Box Features",
-                  desc: "Signer-independent coordinate system. Origin at shoulder midpoint, unit = shoulder width. Removes skin colour, background, lighting bias.",
-                  accent: "emerald",
-                },
-                {
-                  title: "Span-Based Auto-Detection",
-                  desc: "Hands raised → recording starts. Hands lowered → 64-frame clip selected → inference. No button press needed.",
-                  accent: "blue",
-                },
-                {
-                  title: "Open-Set Honesty Layer",
-                  desc: "OOD gate detects unknown signs before LLM reasoning. Output carries সম্ভবত (probably), never forced classification.",
-                  accent: "violet",
-                },
-                {
-                  title: "Privacy-First Design",
-                  desc: "Landmarks only, never raw video. DPDP Act 2023 compliant. Community contributions planned as a future feature.",
-                  accent: "sky",
-                },
-              ].map((item) => (
+            <div className="grid auto-rows-fr gap-3 sm:grid-cols-2">
+              {solution.map((item, i) => (
                 <div
                   key={item.title}
-                  className={`
-                    rounded-lg border p-4
-                    ${accentBorder[item.accent]}
-                    bg-white/[0.02]
-                  `}
+                  className={`flex flex-col justify-center rounded-lg border p-4 ${solutionAccent[item.accent]}`}
                 >
                   <div className="flex items-center gap-2">
                     <span
-                      className={`h-1.5 w-1.5 rounded-full ${accentDot[item.accent]}`}
+                      className={`h-1.5 w-1.5 rounded-full ${solutionDot[item.accent]}`}
                     />
+                    <span className="text-[11px] font-mono font-bold text-slate-400">
+                      0{i + 1}
+                    </span>
                     <span className="text-[13px] font-semibold text-slate-100">
                       {item.title}
                     </span>
@@ -832,6 +683,103 @@ export default function AboutPage() {
               ))}
             </div>
           </Section>
+
+          {/* ───────────────── STATUS + ROADMAP (equal columns, equal heights) ───────────────── */}
+          <div
+            id="status"
+            className="grid items-stretch gap-6 lg:grid-cols-2"
+          >
+            {/* Current status */}
+            <Section>
+              <SectionHeader
+                icon={CheckCircle2}
+                label="Shipped"
+                title="Current Implementation Status"
+                accent="emerald"
+              />
+              <ul className="flex flex-1 flex-col gap-2">
+                {currentStatus.map((item) => (
+                  <li
+                    key={item.label}
+                    className="
+                      group flex flex-1 items-start gap-3
+                      rounded-lg border border-white/[0.08]
+                      bg-white/[0.02] px-3.5 py-3
+                      transition-colors hover:border-emerald-400/30
+                      hover:bg-white/[0.04]
+                    "
+                  >
+                    <span
+                      className="
+                        mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center
+                        rounded-full bg-emerald-400/15 text-emerald-400
+                      "
+                    >
+                      <CheckCircle2 size={12} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="text-[13px] font-semibold text-slate-100">
+                        {item.label}
+                      </div>
+                      <div className="mt-0.5 text-[12px] leading-relaxed text-slate-400">
+                        {item.desc}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+
+            {/* Roadmap */}
+            <Section>
+              <SectionHeader
+                icon={ArrowRight}
+                label="Progress"
+                title="Roadmap"
+                accent="sky"
+              />
+              <ol className="relative flex flex-1 flex-col gap-3 border-l border-white/[0.08] pl-5">
+                {roadmap.map((item) => (
+                  <li key={item.label} className="relative flex flex-1 flex-col">
+                    {/* Timeline dot */}
+                    <span
+                      className={`
+                        absolute -left-[27px] top-4
+                        flex h-4 w-4 items-center justify-center
+                        rounded-full border-2 border-background
+                        ${roadmapDot[item.status]}
+                      `}
+                    />
+                    <div
+                      className={`
+                        flex flex-1 flex-col justify-center rounded-lg border px-3.5 py-3
+                        ${roadmapCard[item.status]}
+                      `}
+                    >
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13px] font-semibold text-slate-100">
+                          {item.label}
+                        </span>
+                        {item.status === "active" && (
+                          <span className="ml-auto rounded border border-sky-400/30 bg-sky-400/10 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-sky-300">
+                            Active
+                          </span>
+                        )}
+                        {item.status === "done" && (
+                          <span className="ml-auto rounded border border-emerald-400/30 bg-emerald-400/10 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-emerald-300">
+                            Done
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1 text-[12px] leading-relaxed text-slate-400">
+                        {item.desc}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </Section>
+          </div>
 
           {/* ───────────────── TECH STACK ───────────────── */}
           <Section id="stack">
@@ -853,7 +801,7 @@ export default function AboutPage() {
                     border-b border-white/[0.06] last:border-b-0
                   `}
                 >
-                  <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400 sm:w-28">
+                  <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400 sm:w-28 sm:shrink-0">
                     {row.category}
                   </span>
                   <span className="font-mono text-[12px] text-slate-300">
@@ -864,220 +812,144 @@ export default function AboutPage() {
             </div>
 
             <p className="mt-4 text-[11.5px] font-mono text-slate-500">
-              All modules run in a single Python 3.11 venv on CPU. No cloud
-              dependency for core operation. AI_MODE in .env selects offline or
-              online LLM.
+              Recognition runs locally with CPU inference. LLM and premium speech
+              services depend on the provider configured in .env; offline use
+              requires the corresponding local models.
             </p>
           </Section>
 
-          {/* ───────────────── DATASET + UNKNOWN SIGNS (split) ───────────────── */}
-          <div className="grid gap-6 lg:grid-cols-2">
-            {/* Dataset */}
-            <Section>
+          {/* ───────────────── SYSTEM FLOW + FUTURE PLAN ───────────────── */}
+          <div className="grid items-stretch gap-6 lg:grid-cols-2">
+            {/* Flow and bidirectional communication */}
+            <Section id="flow">
               <SectionHeader
-                icon={Database}
-                label="Data"
-                title="Dataset Strategy"
-                accent="blue"
-              />
-              <p className="text-[13px] leading-relaxed text-slate-300">
-                Transfer-first approach. Ready-made datasets (BdSLW401, iSign,
-                ISLTranslate) provide ~15,000 pre-labelled sequences covering
-                460+ signs.
-              </p>
-
-              <div className="mt-4 grid grid-cols-3 gap-2">
-                {[
-                  { label: "Model A", desc: "WBSL only (baseline)" },
-                  { label: "Model B", desc: "ISL → WBSL fine-tune" },
-                  { label: "Model C", desc: "ISL + WBSL + BdSL mixed" },
-                ].map((m) => (
-                  <div
-                    key={m.label}
-                    className="
-                      rounded-lg border border-blue-400/20
-                      bg-blue-400/[0.04] p-3 text-center
-                    "
-                  >
-                    <div className="text-[11px] font-mono font-bold text-blue-300">
-                      {m.label}
-                    </div>
-                    <div className="mt-1 text-[11px] text-slate-400">
-                      {m.desc}
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div
-                className="
-                  mt-4 rounded-lg border border-white/[0.08]
-                  bg-white/[0.02] p-3
-                "
-              >
-                <div className="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-500">
-                  Data indexing
-                </div>
-                <p className="mt-1.5 text-[12px] leading-relaxed text-slate-400">
-                  Signer-disjoint splits enforced. Features id and model id are
-                  append-only. Daily report and confusion matrix stored per model.
-                </p>
-              </div>
-            </Section>
-
-            {/* Unknown signs */}
-            <Section>
-              <SectionHeader
-                icon={HelpCircle}
-                label="Safety"
-                title="Unknown Sign Handling"
-                accent="violet"
-              />
-              <p className="text-[13px] leading-relaxed text-slate-300">
-                When confidence margin is below threshold or top probability &lt;
-                0.5, the system reports &ldquo;Not sure&rdquo; and returns ranked
-                tentative candidates from the top-3 model outputs.
-              </p>
-
-              <div className="mt-4 space-y-2">
-                {[
-                  {
-                    tier: "L1",
-                    label: "Numerical",
-                    desc: "finger_extension, velocity, repetition, duration",
-                  },
-                  {
-                    tier: "L2",
-                    label: "Symbolic",
-                    desc: "RIGHT_HAND INDEX_EXTENDED TOWARD_MOUTH REPEATED_3X",
-                  },
-                  {
-                    tier: "L3",
-                    label: "Natural Language",
-                    desc: "“The right hand moves toward the mouth, pauses, returns. Repeated three times.”",
-                  },
-                ].map((level) => (
-                  <div
-                    key={level.tier}
-                    className="
-                      flex items-start gap-3 rounded-lg
-                      border border-violet-400/20 bg-violet-400/[0.04]
-                      p-3
-                    "
-                  >
-                    <span
-                      className="
-                        shrink-0 rounded border border-violet-400/30
-                        bg-violet-400/10 px-1.5 py-0.5
-                        font-mono text-[10px] font-bold text-violet-300
-                      "
-                    >
-                      {level.tier}
-                    </span>
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-semibold text-slate-100">
-                        {level.label}
-                      </div>
-                      <p className="mt-0.5 text-[11.5px] leading-relaxed text-slate-400">
-                        {level.desc}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div
-                className="
-                  mt-4 rounded-lg border-l-2 border-violet-400/40
-                  bg-violet-400/[0.04] p-3
-                "
-              >
-                <p className="text-[11.5px] font-mono leading-relaxed text-slate-300">
-                  Output: &ldquo;সম্ভবত&rdquo; (probably) is injected
-                  automatically. Every unknown sign carries STATUS: TENTATIVE —
-                  HUMAN VERIFICATION REQUIRED.
-                </p>
-              </div>
-            </Section>
-          </div>
-
-          {/* ───────────────── BIDIRECTIONAL + COMMUNITY (split) ───────────────── */}
-          <div className="grid gap-6 lg:grid-cols-2">
-            {/* Bidirectional */}
-            <Section>
-              <SectionHeader
-                icon={MessageSquareText}
+                icon={ArrowRight}
                 label="Flow"
-                title="Bidirectional Communication"
+                title="End-to-End System Flow"
                 accent="emerald"
               />
 
-              <div className="space-y-3">
-                <div
-                  className="
-                    rounded-lg border border-emerald-400/20
-                    bg-emerald-400/[0.04] p-4
-                  "
-                >
+              <div id="communication" className="mt-1">
+                <h3 className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                  Bidirectional Communication
+                </h3>
+                <p className="mt-2 text-[12px] leading-relaxed text-slate-400">
+                  These are two separate user-selected workflows, not a
+                  simultaneous full-duplex conversation.
+                </p>
+              </div>
+
+              <div className="mt-4 grid flex-1 gap-3">
+                <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/[0.04] p-4">
                   <div className="flex items-center gap-2">
                     <ArrowRight size={14} className="text-emerald-400" />
                     <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-300">
-                      Forward · Sign → Bengali
+                      Sign → Bengali
                     </span>
                   </div>
-                  <p className="mt-2 text-[12px] leading-relaxed text-slate-300">
-                    Camera → MediaPipe → 98-dim features → BiLSTM + Attention →
-                    Emotion ViT → Constrained LLM → Bengali text → Dual-engine
-                    TTS.
-                  </p>
+                  <ol className="mt-3 space-y-2 text-[12px] leading-relaxed text-slate-300">
+                    <li>
+                      <span className="font-semibold text-slate-100">1. Capture:</span>{" "}
+                      A webcam or linked phone supplies the signing video. MediaPipe
+                      runs in the browser worker or backend, depending on stream mode.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-slate-100">2. Prepare:</span>{" "}
+                      Landmarks are normalized to the signer&apos;s shoulders and
+                      converted into 98-value frames; span detection forms
+                      64-frame recognition clips.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-slate-100">3. Recognize:</span>{" "}
+                      The active BiLSTM ONNX model and multi-view DTW hybrid rank
+                      signs and return gloss predictions with confidence.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-slate-100">4. Translate:</span>{" "}
+                      When translation is requested, the recognized gloss sequence
+                      and available emotion context are sent to streamed Bengali
+                      generation using the configured AI mode.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-slate-100">5. Respond:</span>{" "}
+                      Bengali text appears in the interface and can be spoken using
+                      the selected TTS engine.
+                    </li>
+                  </ol>
                 </div>
 
-                <div
-                  className="
-                    rounded-lg border border-blue-400/20
-                    bg-blue-400/[0.04] p-4
-                  "
-                >
+                <div className="rounded-lg border border-blue-400/20 bg-blue-400/[0.04] p-4">
                   <div className="flex items-center gap-2">
                     <ArrowRight size={14} className="text-blue-400" />
                     <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-blue-300">
-                      Reverse · Bengali → Sign
+                      Bengali → Sign · Translation and sign learning
                     </span>
                   </div>
-                  <p className="mt-2 text-[12px] leading-relaxed text-slate-300">
-                    Bengali text/voice → LLM gloss generation → Sign sequence
-                    mapping → Avatar landmark replay → Continuous 3D simulation.
+                  <ol className="mt-3 space-y-2 text-[12px] leading-relaxed text-slate-300">
+                    <li>
+                      <span className="font-semibold text-slate-100">1. Provide input:</span>{" "}
+                      Type Bengali text, or record speech; speech is transcribed
+                      before sign generation.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-slate-100">2. Plan signs:</span>{" "}
+                      Use active-vocabulary matching or the optional LLM gloss
+                      planner. Unsupported concepts are reported instead of
+                      being presented as supported signs.
+                    </li>
+                    <li>
+                      <span className="font-semibold text-slate-100">3. Play:</span>{" "}
+                      The app loads available landmark sequences for the resulting
+                      glosses, joins them, and animates the sequence with the 3D
+                      avatar.
+                    </li>
+                  </ol>
+                  <p className="mt-3 text-[12px] leading-relaxed text-slate-300">
+                    The dedicated Learn Signs mode is also available without
+                    entering a sentence: search the active vocabulary, select a
+                    sign, and preview it directly on the avatar.
                   </p>
+                  <Link
+                    href="/text-to-sign"
+                    className="mt-3 inline-flex items-center gap-1 text-[12px] font-semibold text-blue-300 transition-colors hover:text-blue-200"
+                  >
+                    Open Text → Sign and Learn Signs <ArrowUpRight size={12} />
+                  </Link>
                 </div>
               </div>
             </Section>
 
-            {/* Community data */}
+            {/* Future plan */}
             <Section>
-              <div className="mb-6 flex items-start gap-4">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-sky-400/20 bg-sky-400/10 text-sky-400">
-                  <ShieldCheck size={18} />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
-                      Future
-                    </div>
-                    <span className="rounded border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300">
-                      Planned
-                    </span>
-                  </div>
-                  <h2 className="mt-0.5 text-xl font-extrabold tracking-tight text-white sm:text-2xl">
-                    Community Data Collection
-                  </h2>
-                </div>
-              </div>
+              <SectionHeader
+                icon={Rocket}
+                label="Future"
+                title="Future Plan"
+                accent="sky"
+                badge="Coming shortly"
+              />
 
-              <p className="text-[13px] leading-relaxed text-slate-300">
-                Privacy-first submission. Only landmarks collected; original
-                video discarded on-device before transmission. Compliant with
-                India&rsquo;s DPDP Act 2023.
-              </p>
+              <div className="flex flex-1 flex-col gap-3">
+                {futurePlan.map((item) => (
+                  <div
+                    key={item.title}
+                    className={`flex flex-1 flex-col justify-center rounded-lg border p-4 ${futureAccent[item.accent]}`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <item.icon size={14} />
+                      <span className="text-[13px] font-semibold text-slate-100">
+                        {item.title}
+                      </span>
+                      <span className="ml-auto rounded border border-amber-400/30 bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-mono font-bold uppercase tracking-wider text-amber-300">
+                        Soon
+                      </span>
+                    </div>
+                    <p className="mt-2 text-[12px] leading-relaxed text-slate-400">
+                      {item.desc}
+                    </p>
+                  </div>
+                ))}
+              </div>
 
               <div
                 className="
@@ -1086,58 +958,11 @@ export default function AboutPage() {
                   px-3 py-2.5
                 "
               >
-                <Lock size={13} className="text-sky-400" />
+                <Lock size={13} className="shrink-0 text-sky-400" />
                 <span className="font-mono text-[11px] text-slate-400">
                   AUTOMATE · ANALYSE · EXPLAIN · SIMULATE · EVIDENCE · HUMAN
                   DECIDES
                 </span>
-              </div>
-
-              <div className="mt-3 grid grid-cols-3 gap-2">
-                {[
-                  {
-                    icon: CheckCircle2,
-                    label: "ACCEPT",
-                    desc: "Trusted dataset",
-                    c: "emerald",
-                  },
-                  {
-                    icon: XCircle,
-                    label: "REJECT",
-                    desc: "Not used",
-                    c: "rose",
-                  },
-                  {
-                    icon: Clock3,
-                    label: "REVIEW",
-                    desc: "2-of-3 consensus",
-                    c: "amber",
-                  },
-                ].map((d) => {
-                  const colorMap: Record<string, string> = {
-                    emerald: "text-emerald-400 border-emerald-400/20",
-                    rose: "text-rose-400 border-rose-400/20",
-                    amber: "text-amber-400 border-amber-400/20",
-                  };
-                  return (
-                    <div
-                      key={d.label}
-                      className={`
-                        rounded-lg border bg-white/[0.02]
-                        p-3 text-center opacity-75
-                        ${colorMap[d.c]}
-                      `}
-                    >
-                      <d.icon size={15} className="mx-auto" />
-                      <div className="mt-1.5 text-[10px] font-mono font-bold">
-                        {d.label}
-                      </div>
-                      <div className="mt-0.5 text-[10px] text-slate-400">
-                        {d.desc}
-                      </div>
-                    </div>
-                  );
-                })}
               </div>
             </Section>
           </div>
@@ -1151,7 +976,7 @@ export default function AboutPage() {
               accent="emerald"
             />
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid auto-rows-fr gap-3 sm:grid-cols-2 lg:grid-cols-4">
               {[
                 {
                   name: "Sabir Ali Mondal",
@@ -1181,7 +1006,7 @@ export default function AboutPage() {
                 <div
                   key={m.name}
                   className="
-                    relative overflow-hidden rounded-xl
+                    relative h-full overflow-hidden rounded-xl
                     border border-white/[0.08]
                     bg-white/[0.02] p-5
                   "
@@ -1235,86 +1060,38 @@ export default function AboutPage() {
             </div>
           </Section>
 
-          {/* ───────────────── CONNECTIVITY + FOOTER ───────────────── */}
-          <div className="grid gap-6 lg:grid-cols-[1fr_1.4fr]">
-            {/* Connectivity */}
-            <Section>
-              <div className="mb-4 text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
-                Connectivity
-              </div>
-              <div className="space-y-2">
-                <div
-                  className="
-                    flex items-center gap-3 rounded-lg
-                    border border-emerald-400/20 bg-emerald-400/[0.04]
-                    px-3 py-2.5
-                  "
-                >
-                  <Globe size={14} className="text-emerald-400" />
-                  <span className="font-mono text-[11.5px] text-slate-200">
-                    Online · edge-tts + Nemotron 3 Ultra 550B (OpenRouter)
-                  </span>
-                </div>
-                <div
-                  className="
-                    flex items-center gap-3 rounded-lg
-                    border border-amber-400/20 bg-amber-400/[0.04]
-                    px-3 py-2.5
-                  "
-                >
-                  <WifiOff size={14} className="text-amber-400" />
-                  <span className="font-mono text-[11.5px] text-slate-200">
-                    Offline · BanglaTTS + Nemotron-3.5-Bolt-E4B-4GB (Gemma 4 Base + GRPO RL)
-                  </span>
-                </div>
-                <div
-                  className="
-                    flex items-center gap-3 rounded-lg
-                    border border-white/[0.08] bg-white/[0.02]
-                    px-3 py-2.5
-                  "
-                >
-                  <Cpu size={14} className="text-sky-400" />
-                  <span className="font-mono text-[11.5px] text-slate-300">
-                    AI_MODE in .env selects the engine
-                  </span>
-                </div>
-              </div>
-            </Section>
+          {/* ───────────────── SCOPE / FOOTER ───────────────── */}
+          <Section>
+            <div className="mb-3 text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
+              Scope
+            </div>
+            <p className="max-w-4xl text-[13px] leading-relaxed text-slate-300">
+              WBSL Bridge does not attempt to replicate the scale of Google
+              DeepMind&rsquo;s SL2T (100,000+ hours, ASL → English, Pixel 11).
+              It investigates whether the architectural principles demonstrated
+              at high-resource scale can be adapted to a severely low-resource,
+              linguistically distinct, regionally specific sign language
+              ecosystem (WBSL, ISL, BdSL) with Bengali-language output,
+              budget-device deployment and bidirectional communication — none
+              of which currently exists.
+            </p>
 
-            {/* Footer note */}
-            <Section>
-              <div className="mb-3 text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
-                Scope
-              </div>
-              <p className="text-[13px] leading-relaxed text-slate-300">
-                WBSL Bridge does not attempt to replicate the scale of Google
-                DeepMind&rsquo;s SL2T (100,000+ hours, ASL → English, Pixel 11).
-                It investigates whether the architectural principles demonstrated
-                at high-resource scale can be adapted to a severely low-resource,
-                linguistically distinct, regionally specific sign language
-                ecosystem (WBSL, ISL, BdSL) with Bengali-language output,
-                budget-device deployment and bidirectional communication — none
-                of which currently exists.
-              </p>
-
-              <div className="mt-5 flex items-center justify-between border-t border-white/[0.08] pt-4">
-                <Link
-                  href="/"
-                  className="
-                    inline-flex items-center gap-1.5 text-[12px]
-                    font-medium text-emerald-400
-                    transition-colors hover:text-emerald-300
-                  "
-                >
-                  <ArrowUpRight size={13} /> Back to home
-                </Link>
-                <span className="font-mono text-[10px] text-slate-500">
-                  WBSL BRIDGE · 2026
-                </span>
-              </div>
-            </Section>
-          </div>
+            <div className="mt-5 flex items-center justify-between border-t border-white/[0.08] pt-4">
+              <Link
+                href="/"
+                className="
+                  inline-flex items-center gap-1.5 text-[12px]
+                  font-medium text-emerald-400
+                  transition-colors hover:text-emerald-300
+                "
+              >
+                <ArrowUpRight size={13} /> Back to home
+              </Link>
+              <span className="font-mono text-[10px] text-slate-500">
+                WBSL BRIDGE · 2026
+              </span>
+            </div>
+          </Section>
         </div>
       </PageContainer>
     </main>
