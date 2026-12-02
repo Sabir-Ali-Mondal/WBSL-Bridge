@@ -3,28 +3,11 @@ import os
 import re
 import socket
 from urllib.parse import urlparse
-from pathlib import Path
 from typing import Iterator
 
 import httpx
 
-
-def _load_dotenv():
-    try:
-        from dotenv import load_dotenv
-    except ImportError:
-        return
-    here = Path(__file__).resolve()
-    for candidate in (here.parent.parent / ".env", here.parent / ".env"):
-        if candidate.is_file():
-            load_dotenv(candidate, override=False)
-            return
-    load_dotenv(override=False)
-
-
-_load_dotenv()
-
-_KEYLESS_HOSTS = ("localhost", "127.0.0.1", "0.0.0.0", "::1")
+from backend.config import LOCAL_AI_HOSTS
 
 
 def _env_bool(name: str, default: bool) -> bool:
@@ -57,7 +40,7 @@ def get_ai_config() -> dict:
     if not model:
         raise ValueError(f"AI_{mode.upper()}_MODEL_NAME is empty. Set it in .env.")
 
-    is_local = urlparse(base_url).hostname in _KEYLESS_HOSTS
+    is_local = urlparse(base_url).hostname in LOCAL_AI_HOSTS
     if not api_key:
         api_key = "no-key-required" if is_local else ""
 

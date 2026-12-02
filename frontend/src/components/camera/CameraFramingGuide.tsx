@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { live } from "@/lib/liveStore";
 import { SIGN_DETECTION_CONFIG } from "@/lib/sign_detection_config";
-import { Camera, CameraOff, Focus, Timer } from "lucide-react";
+import { Camera, CameraOff, Timer } from "lucide-react";
 
 type Status =
   | "pose_incomplete"
@@ -165,59 +165,63 @@ export function CameraFramingGuide({
           : signPhase === "ended"
             ? "Ready for next sign"
             : "Waiting for sign";
-  const active = cameraActive && signPhase === "active";
-  const goodFraming = status === "good";
 
+  const active = cameraActive && signPhase === "active";
+
+  /* ========================================================
+     STATE 1: CAMERA IS OFF
+     ======================================================== */
   if (!cameraActive) {
     return (
-      <div className="pointer-events-none absolute bottom-4 left-1/2 z-40 w-[min(90%,21rem)] -translate-x-1/2">
-        <button
-          type="button"
-          onClick={onCameraToggle}
-          disabled={startDisabled}
-          aria-label="Turn camera on"
-          title={startDisabled ? "Backend offline" : "Turn camera on"}
-          className="pointer-events-auto flex w-full items-center justify-between rounded-2xl border border-white/[0.10] bg-[#0C0D10]/90 px-4 py-3 text-left text-text-primary shadow-2xl ring-1 ring-black/20 backdrop-blur-xl transition hover:border-white/20 hover:bg-[#111318]/95 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <span className="text-sm font-semibold">Turn camera on</span>
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.05] text-accent-primary">
-            <Camera size={17} />
-          </span>
-        </button>
+      <div className="pointer-events-none absolute bottom-4 left-1/2 z-40 w-[min(90%,22rem)] -translate-x-1/2">
+        <div className="pointer-events-auto flex items-center justify-between gap-4 rounded-2xl border border-white/10 bg-[#12161f] p-3.5 shadow-2xl ring-1 ring-black/20 backdrop-blur-xl">
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-white">Turn camera on</p>
+          </div>
+          <button
+            type="button"
+            onClick={onCameraToggle}
+            disabled={startDisabled}
+            aria-label="Turn camera on"
+            title={startDisabled ? "Backend offline" : "Turn camera on"}
+            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl bg-accent-primary px-3 text-xs font-semibold text-[#07120d] shadow-sm transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Camera size={14} />
+            Start Camera
+          </button>
+        </div>
       </div>
     );
   }
 
+  /* ========================================================
+     STATE 2: CAMERA IS ON (Exact same container and design)
+     ======================================================== */
   return (
     <div
-      className="pointer-events-none absolute bottom-4 left-1/2 z-40 w-[min(90%,21rem)] -translate-x-1/2"
+      className="pointer-events-none absolute bottom-4 left-1/2 z-40 w-[min(90%,22rem)] -translate-x-1/2"
       aria-live="polite"
     >
-      <div className="pointer-events-auto overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-[#17191e]/95 via-[#101216]/95 to-[#0a0b0e]/95 shadow-[0_12px_36px_rgba(0,0,0,0.38)] ring-1 ring-black/20 backdrop-blur-xl">
-        <div className="flex items-center justify-between gap-3 px-3.5 pb-2 pt-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span
-              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md border ${
-                active
-                  ? "border-emerald-300/20 bg-emerald-400/10 text-emerald-300"
-                  : goodFraming
-                    ? "border-emerald-300/15 bg-emerald-400/[0.07] text-emerald-300/90"
-                    : "border-amber-300/15 bg-amber-300/[0.07] text-amber-200"
-              }`}
-            >
-              <Focus size={11} strokeWidth={1.8} />
-            </span>
-            <span className="truncate text-[12px] font-semibold tracking-[0.01em] text-white/90">
+      <div className="pointer-events-auto relative overflow-hidden rounded-2xl border border-white/10 bg-[#12161f] p-3.5 shadow-2xl ring-1 ring-black/20 backdrop-blur-xl">
+        <div className="flex items-center justify-between gap-4">
+          {/* Status Text Info */}
+          <div className="min-w-0">
+            <p className="text-sm font-semibold text-white truncate">
               {signMessage}
-            </span>
+            </p>
+            <p className="text-xs text-gray-400 truncate">
+              {MESSAGE[status]}
+            </p>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+
+          {/* Action Button & Timer */}
+          <div className="flex shrink-0 items-center gap-2">
             {active && (
               <span
-                title={`Time until the inactivity fallback or ${maximumDurationS}-second maximum`}
-                className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.04] px-2 py-1 text-[10px] tabular-nums text-white/65"
+                title={`Inactivity fallback: ${remainingS.toFixed(1)}s`}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-xs tabular-nums text-white/70"
               >
-                <Timer size={11} />
+                <Timer size={12} />
                 {remainingS.toFixed(1)}s
               </span>
             )}
@@ -226,19 +230,19 @@ export function CameraFramingGuide({
               onClick={onCameraToggle}
               aria-label="Stop camera"
               title="Stop camera"
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-status-error/20 bg-status-error/10 text-status-error transition-colors hover:bg-status-error/20"
+              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-xl border border-red-500/30 bg-red-500/10 px-3 text-xs font-semibold text-red-400 shadow-sm transition hover:bg-red-500/20 active:scale-[0.98]"
             >
-              <CameraOff size={13} />
+              <CameraOff size={14} />
+              Stop Camera
             </button>
           </div>
         </div>
-        <div className="px-3.5 pb-2.5 text-[10px] leading-relaxed text-white/60">
-          {MESSAGE[status]}
-        </div>
+
+        {/* Subtle timer line during active recording */}
         {active && (
-          <div className="h-[2px] bg-white/[0.06]">
+          <div className="absolute bottom-0 left-0 right-0 h-[2px] bg-white/5">
             <div
-              className="h-full rounded-r-full bg-gradient-to-r from-emerald-400 to-teal-300 transition-[width] duration-100"
+              className="h-full bg-gradient-to-r from-emerald-400 to-teal-300 transition-[width] duration-100"
               style={{ width: `${timerProgress * 100}%` }}
             />
           </div>

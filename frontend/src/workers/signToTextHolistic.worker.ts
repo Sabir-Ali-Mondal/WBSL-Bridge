@@ -7,6 +7,7 @@ import {
 } from "@mediapipe/tasks-vision";
 import { enhanceForDetection } from "./imageEnhancement";
 import { SIGN_DETECTION_CONFIG } from "../lib/sign_detection_config";
+import { getWaistLineY } from "../lib/signDetectionRules";
 
 type InitMessage = { type: "init" };
 type FrameMessage = {
@@ -232,19 +233,23 @@ function getHandInUse(
 
   const leftHip = pose[23];
   const rightHip = pose[24];
-  const restY =
+  const hipY =
     usable(leftHip) && usable(rightHip)
       ? ((leftHip.y + rightHip.y) / 2) * height
-      : (shoulderLeft[1] + shoulderRight[1]) / 2 +
-        SIGN_DETECTION_CONFIG.TRACKING.HAND_RESCUE_REST_SHOULDER_FACTOR *
-          shoulderWidth;
+      : null;
+  const waistY = getWaistLineY(
+    (shoulderLeft[1] + shoulderRight[1]) / 2,
+    hipY,
+    shoulderWidth,
+    SIGN_DETECTION_CONFIG,
+  );
+  const raiseMargin =
+    SIGN_DETECTION_CONFIG.START.HAND_RAISE_MARGIN_SW * shoulderWidth;
   return [
     usable(leftWrist) &&
-      restY - leftWrist.y * height >
-        SIGN_DETECTION_CONFIG.START.HAND_RAISE_MARGIN_SW * shoulderWidth,
+      waistY - leftWrist.y * height > raiseMargin,
     usable(rightWrist) &&
-      restY - rightWrist.y * height >
-        SIGN_DETECTION_CONFIG.START.HAND_RAISE_MARGIN_SW * shoulderWidth,
+      waistY - rightWrist.y * height > raiseMargin,
   ];
 }
 

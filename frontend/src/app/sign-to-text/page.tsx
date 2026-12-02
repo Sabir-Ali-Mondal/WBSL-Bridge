@@ -14,6 +14,7 @@ import {
   isSignLongEnoughForRecognition,
   isRecognitionSessionCurrent,
 } from "@/lib/signDetectionRules";
+import { SERVER_CONFIG } from "@/lib/server-config";
 import {
   CameraOff,
   Volume2,
@@ -21,6 +22,7 @@ import {
   Loader2,
   Delete,
   Plus,
+  ChevronDown,
   ShieldAlert,
   SlidersHorizontal,
   NotebookPen,
@@ -42,8 +44,8 @@ import {
 } from "@/components/notes/ConversationNotesModal";
 import { BackendStatus } from "@/components/status/BackendStatus";
 
-const API_BASE = "https://localhost:8200";
-const WS_BASE = "wss://localhost:8200";
+const API_BASE = SERVER_CONFIG.apiOrigin;
+const WS_BASE = SERVER_CONFIG.wsBaseUrl;
 const NOTES_STORAGE_KEY = "wbsl-conversation-notes";
 const JPEG_QUALITY = 0.95;
 const LIVE_UI_FLUSH_MS = 100;
@@ -267,6 +269,12 @@ function normalizeGlossSpeech(gloss: string): string {
   return gloss.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
 }
 
+function formatGlossLabel(gloss: string): string {
+  return normalizeGlossSpeech(gloss)
+    .toLowerCase()
+    .replace(/^[a-z]/, (letter) => letter.toUpperCase());
+}
+
 function emotionScore(
   scores: Record<string, number> | undefined,
   name: string
@@ -401,8 +409,8 @@ export default function SignToTextPage() {
     margin: number;
   } | null>(null);
 
-  const [liveSpeak, setLiveSpeak] = useState(false);
-  const liveSpeakRef = useRef(false);
+  const [liveSpeak, setLiveSpeak] = useState(true);
+  const liveSpeakRef = useRef(true);
   const [autoDetect, setAutoDetect] = useState(true);
   const autoDetectRef = useRef(autoDetect);
   const [streamState, setStreamState] = useState("IDLE");
@@ -419,6 +427,7 @@ export default function SignToTextPage() {
   const emotionCountsRef = useRef<Record<string, number>>({});
   const emotionCollectionActiveRef = useRef(false);
   const emotionSummary = summarizeEmotionCounts(emotionCounts);
+  const panelEmotion = emotionSummary?.dominant ?? emotion?.dominant ?? "neutral";
   const [confidenceThreshold, setConfidenceThreshold] = useState(0.30);
   const confidenceThresholdRef = useRef(confidenceThreshold);
   const [timeThreshold, setTimeThreshold] = useState(
@@ -432,6 +441,7 @@ export default function SignToTextPage() {
   const [hudView, setHudView] = useState<"simple" | "detailed">("simple");
 
   const [bengaliOutput, setBengaliOutput] = useState("");
+  const hasBengaliOutput = Boolean(bengaliOutput.trim());
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
   const [voiceId, setVoiceId] = useState<string>("1");
@@ -497,6 +507,35 @@ export default function SignToTextPage() {
   useEffect(() => {
     timeThresholdRef.current = timeThreshold;
   }, [timeThreshold]);
+  useEffect(() => {
+    const containers = [
+      historyScrollRef.current,
+      bengaliScrollRef.current,
+    ].filter((container): container is HTMLDivElement => container !== null);
+    const cleanups = containers.map((container) => {
+      const handleWheel = (event: WheelEvent) => {
+        const maxScroll = container.scrollWidth - container.clientWidth;
+        if (maxScroll <= 0) return;
+
+        const delta =
+          Math.abs(event.deltaX) > Math.abs(event.deltaY)
+            ? event.deltaX
+            : event.deltaY;
+        const nextScrollLeft = Math.max(
+          0,
+          Math.min(maxScroll, container.scrollLeft + delta),
+        );
+        if (nextScrollLeft !== container.scrollLeft) {
+          event.preventDefault();
+          container.scrollLeft = nextScrollLeft;
+        }
+      };
+
+      container.addEventListener("wheel", handleWheel, { passive: false });
+      return () => container.removeEventListener("wheel", handleWheel);
+    });
+    return () => cleanups.forEach((cleanup) => cleanup());
+  }, [hasBengaliOutput]);
   useEffect(() => {
     if (historyScrollRef.current) {
       historyScrollRef.current.scrollTo({
@@ -716,11 +755,7 @@ export default function SignToTextPage() {
         SIGN_DETECTION_CONFIG,
       )
     ) {
-      const minimumSeconds =
-        SIGN_DETECTION_CONFIG.RECORDING.MIN_SUBMISSION_DURATION_MS / 1000;
-      setRecognitionNotice(
-        `Sign was shorter than ${minimumSeconds.toFixed(1)} seconds and was not sent for recognition.`,
-      );
+      setRecognitionNotice(null);
       setStreamState("IDLE");
       return;
     }
@@ -1749,7 +1784,7 @@ export default function SignToTextPage() {
     if (data.detail === "incomplete_span") {
       setRecognitionNotice("Hands not clear, try again.");
     } else if (data.detail === "span_too_short") {
-      setRecognitionNotice("Sign too brief — hold slightly longer.");
+      setRecognitionNotice(null);
     } else {
       setRecognitionNotice(null);
     }
@@ -2372,44 +2407,56 @@ export default function SignToTextPage() {
               ))}
             </div>
 
-            <div className="flex items-center gap-1.5">
-              {/* Auto-append pill */}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={autoDetect}
-                aria-label="Auto-append"
-                title={`Auto-append ${autoDetect ? "on" : "off"}`}
-                onClick={() => setAutoDetect((v) => !v)}
-                className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[8px] font-medium transition ${autoDetect
-                  ? "border-accent-primary/35 bg-accent-primary/15 text-accent-primary"
-                  : "border-white/[0.08] bg-white/[0.05] text-text-muted hover:bg-white/[0.1]"
-                  }`}
-              >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${autoDetect ? "bg-accent-primary" : "bg-white/30"
-                    }`}
-                />
-                Auto
-              </button>
-
+            <div>
               {/* Options pill */}
               <button
                 type="button"
                 onClick={() => setShowOptions((v) => !v)}
-                className={`flex shrink-0 items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] transition ${showOptions
-                  ? "border-white/20 bg-white/[0.14] text-text-primary"
-                  : "border-white/[0.08] bg-white/[0.06] text-text-secondary hover:bg-white/[0.12]"
+                className={`flex h-8 w-9 shrink-0 items-center justify-center rounded-md border transition-colors ${showOptions
+                  ? "border-white/10 bg-white/10 text-text-primary"
+                  : "border-transparent text-text-muted hover:bg-white/[0.06] hover:text-text-secondary"
                   }`}
                 title="Recognition options"
+                aria-label="Recognition options"
+                aria-expanded={showOptions}
               >
-                <SlidersHorizontal size={10} />
+                <SlidersHorizontal size={14} />
               </button>
             </div>
           </div>
 
           {showOptions && (
-            <div className={`space-y-1 px-3 py-2.5 ${insetCls}`}>
+            <div className={`space-y-2 px-3 py-2.5 ${insetCls}`}>
+              <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] pb-2">
+                <div className="min-w-0">
+                  <p className="text-[9px] font-medium text-text-primary">
+                    Auto-append
+                  </p>
+                  <p className="text-[8px] text-text-muted">
+                    Automatically add recognized signs
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={autoDetect}
+                  aria-label="Auto-append"
+                  title={`Auto-append ${autoDetect ? "on" : "off"}`}
+                  onClick={() => setAutoDetect((v) => !v)}
+                  className="flex shrink-0 items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.05] px-2 py-1 text-[8px] font-medium text-text-secondary transition hover:bg-white/[0.1]"
+                >
+                  <span
+                    className={`relative block h-3.5 w-7 shrink-0 rounded-full transition-colors ${autoDetect ? "bg-accent-primary" : "bg-white/20"
+                      }`}
+                  >
+                    <span
+                      className={`absolute left-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-white transition-transform ${autoDetect ? "translate-x-4" : ""
+                        }`}
+                    />
+                  </span>
+                  <span>{autoDetect ? "On" : "Off"}</span>
+                </button>
+              </div>
               <div>
                 <div className="mb-1 flex items-center justify-between text-[8px]">
                   <label
@@ -2567,95 +2614,91 @@ export default function SignToTextPage() {
 
         {/* RIGHT-SIDE FLOATING TRANSLATION & SPEECH PANEL */}
         <aside className="relative z-30 mx-3 mb-3 flex flex-col justify-between gap-5 bg-transparent p-1 lg:absolute lg:bottom-3 lg:right-3 lg:top-3 lg:mx-0 lg:mb-0 lg:h-[calc(100%-1.5rem)] lg:w-[295px] lg:overflow-y-auto">
-          <div className="flex flex-col gap-2.5">
-            <div className="flex items-center justify-end gap-1.5">
-              {emotionSummary && (
-                <span
-                  title={`Detected emotion: ${emotionSummary.dominant}`}
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize tracking-wide shadow-sm ${EMOTION_BADGE_CLASSES[
-                    emotionSummary.dominant.toLowerCase()
-                  ] ?? EMOTION_BADGE_CLASSES.neutral
-                    }`}
-                >
-                  <span aria-hidden="true">
-                    {EMOTION_FACE_EMOJIS[
-                      emotionSummary.dominant.toLowerCase()
-                    ] ?? "😐"}
-                  </span>
-                  {emotionSummary.dominant}
+          <div className={`flex flex-col p-3.5 ${floatPanelCls}`}>
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+              <span
+                title={`Detected emotion: ${panelEmotion}`}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize tracking-wide shadow-sm ${EMOTION_BADGE_CLASSES[
+                  panelEmotion.toLowerCase()
+                ] ?? EMOTION_BADGE_CLASSES.neutral
+                  }`}
+              >
+                <span aria-hidden="true">
+                  {EMOTION_FACE_EMOJIS[panelEmotion.toLowerCase()] ?? "😐"}
                 </span>
-              )}
-              <button
-                onClick={handleBackspace}
-                disabled={detectedHistory.length === 0}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#0C0D10]/85 px-2.5 py-1.5 text-[11px] text-text-secondary backdrop-blur-xl transition-colors hover:bg-white/10 hover:text-text-primary disabled:opacity-35"
-                title="Remove last detected sign"
-              >
-                <Delete size={11} />
-                Back
-              </button>
-              <button
-                onClick={handleClear}
-                disabled={detectedHistory.length === 0 && !bengaliOutput}
-                className="inline-flex items-center gap-1 rounded-lg bg-[#0C0D10]/85 px-2.5 py-1.5 text-[11px] text-text-secondary backdrop-blur-xl transition-colors hover:bg-white/10 hover:text-text-primary disabled:opacity-35"
-                title="Clear all recognized signs and output"
-              >
-                <Trash2 size={11} />
-                Clear
-              </button>
+                {panelEmotion}
+              </span>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  onClick={handleBackspace}
+                  disabled={detectedHistory.length === 0}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-text-secondary transition-colors hover:bg-white/10 hover:text-text-primary disabled:opacity-35"
+                  title="Remove last detected sign"
+                >
+                  <Delete size={11} />
+                  Back
+                </button>
+                <button
+                  onClick={handleClear}
+                  disabled={detectedHistory.length === 0 && !bengaliOutput}
+                  className="inline-flex items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-text-secondary transition-colors hover:bg-white/10 hover:text-text-primary disabled:opacity-35"
+                  title="Clear all recognized signs and output"
+                >
+                  <Trash2 size={11} />
+                  Clear
+                </button>
+              </div>
             </div>
 
-            {/* Recognized signs (anchored TOP) */}
-            <div className={`flex flex-col gap-2.5 p-3.5 ${floatPanelCls}`}>
-              <div className="flex min-w-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setLiveSpeak((v) => !v)}
-                  aria-label={`Live speak ${liveSpeak ? "On" : "Off"}`}
-                  title={`Live speak ${liveSpeak ? "on" : "off"} — speak each detected sign`}
-                  className={`shrink-0 rounded-lg p-1.5 transition-colors ${liveSpeak
-                    ? "bg-accent-primary/15 text-accent-primary"
-                    : "bg-white/[0.06] text-text-muted hover:bg-white/[0.12] hover:text-text-primary"
-                    }`}
-                >
-                  <Volume2 size={12} />
-                </button>
-                <div
-                  ref={historyScrollRef}
-                  className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent]"
-                >
-                  {detectedHistory.length === 0 ? (
-                    <span className="whitespace-nowrap text-[11px] text-text-muted">
-                      Signs appear here as you sign.
+            <div
+              ref={historyScrollRef}
+              role="region"
+              aria-label="Recognized signs"
+              className="min-w-0 touch-pan-x overscroll-x-contain overflow-x-auto overflow-y-hidden border-b border-white/[0.08] py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            >
+              {detectedHistory.length === 0 ? (
+                <span className="whitespace-nowrap text-[11px] text-text-muted">
+                  Signs appear here as you sign.
+                </span>
+              ) : (
+                <div className="flex w-max items-center gap-1.5">
+                  {detectedHistory.map((s, idx) => (
+                    <span
+                      key={idx}
+                      className="shrink-0 whitespace-nowrap rounded-lg bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-text-primary"
+                    >
+                      {formatGlossLabel(s.gloss)}
                     </span>
-                  ) : (
-                    <div className="flex w-max items-center gap-1.5">
-                      {detectedHistory.map((s, idx) => (
-                        <button
-                          key={idx}
-                          onClick={() => {
-                            setDetectedHistory((prev) => prev.slice(0, idx));
-                            emotionCollectionActiveRef.current = false;
-                            resetEmotionCollection();
-                            setBengaliOutput("");
-                          }}
-                          title="Click to remove signs from here"
-                          className="shrink-0 whitespace-nowrap rounded-lg bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-text-primary transition-colors hover:bg-white/[0.15]"
-                        >
-                          {s.gloss}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                  ))}
                 </div>
-              </div>
+              )}
+            </div>
 
-              <div className="flex gap-1.5">
+            <div className="flex min-w-0 items-center gap-2 pt-3">
+              <button
+                type="button"
+                onClick={() => setLiveSpeak((v) => !v)}
+                aria-label={`Live speak ${liveSpeak ? "On" : "Off"}`}
+                aria-pressed={liveSpeak}
+                title={`Live speak ${liveSpeak ? "on" : "off"} — speak each detected sign`}
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${liveSpeak
+                  ? "bg-accent-primary/15 text-accent-primary"
+                  : "bg-white/[0.06] text-text-muted hover:bg-white/[0.12] hover:text-text-primary"
+                  }`}
+              >
+                <Volume2 size={14} />
+              </button>
+
+              <div className="relative min-w-0 max-w-[160px] flex-1">
                 <select
                   value={pickSign}
                   onChange={(e) => setPickSign(e.target.value)}
-                  className="min-w-0 flex-1 rounded-lg bg-black/35 px-3 py-1.5 text-[11px] text-text-primary [color-scheme:dark] focus:bg-black/50 focus:outline-none"
+                  aria-label="Choose sign to insert"
+                  className="h-8 w-full appearance-none truncate rounded-lg border border-white/[0.08] bg-white/[0.06] pl-2.5 pr-7 text-[10px] text-text-secondary [color-scheme:dark] transition-colors hover:bg-white/[0.1] focus:border-white/20 focus:outline-none"
                 >
+                  <option value="" disabled className="bg-[#0C0D10] text-slate-100">
+                    Choose sign...
+                  </option>
                   {catalog.map((c) => (
                     <option
                       key={c.label}
@@ -2667,25 +2710,30 @@ export default function SignToTextPage() {
                     </option>
                   ))}
                 </select>
-
-                <button
-                  onClick={handleAddPick}
-                  disabled={!pickSign}
-                  className="inline-flex items-center gap-1 rounded-lg bg-white/[0.08] px-2.5 py-1.5 text-[11px] font-medium text-text-primary transition-colors hover:bg-white/[0.14] disabled:opacity-40"
-                >
-                  <Plus size={11} />
-                  Add
-                </button>
+                <ChevronDown
+                  size={12}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-text-muted"
+                />
               </div>
+
+              <button
+                onClick={handleAddPick}
+                disabled={!pickSign}
+                className="ml-auto inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/[0.08] px-2.5 text-[11px] font-medium text-text-primary transition-colors hover:bg-white/[0.14] disabled:opacity-40"
+              >
+                <Plus size={12} />
+                Add Word
+              </button>
             </div>
           </div>
 
           <div className={`flex flex-col gap-3 p-3.5 ${floatPanelCls}`}>
-            {bengaliOutput.trim() && (
+            {hasBengaliOutput && (
               <div className="min-w-0 border-b border-white/[0.08] pb-3">
                 <div
                   ref={bengaliScrollRef}
-                  className="min-h-9 w-full min-w-0 overflow-x-auto overflow-y-hidden rounded-lg bg-black/25 px-2.5 py-2 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent]"
+                  className="min-h-9 w-full min-w-0 touch-pan-x overscroll-x-contain overflow-x-auto overflow-y-hidden rounded-lg bg-black/25 px-2.5 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                   <p className="w-max whitespace-nowrap font-bengali text-lg font-semibold leading-relaxed text-text-primary">
                     {bengaliOutput}

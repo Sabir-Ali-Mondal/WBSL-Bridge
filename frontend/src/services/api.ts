@@ -1,8 +1,9 @@
 import axios from "axios";
+import { APP_CONFIG } from "@/lib/constants";
 import { ApiError } from "@/lib/types";
 
 const apiClient = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL || "https://localhost:8200/api",
+  baseURL: APP_CONFIG.apiUrl,
   headers: { "Content-Type": "application/json" },
 });
 

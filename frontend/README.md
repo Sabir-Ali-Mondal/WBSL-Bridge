@@ -14,7 +14,8 @@ pnpm dev
 bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Configure frontend and backend connections in the repository-root `.env` using
+the keys documented in `../.env.example`, then start the app with `../start.ps1`.
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 

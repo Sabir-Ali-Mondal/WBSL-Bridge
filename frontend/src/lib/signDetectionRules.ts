@@ -37,6 +37,24 @@ export function isSignLongEnoughForRecognition(
   );
 }
 
+export function getWaistLineY(
+  shoulderY: number,
+  hipY: number | null,
+  shoulderWidth: number,
+  config: SignDetectionConfig,
+): number {
+  if (hipY === null) {
+    return (
+      shoulderY +
+      config.TRACKING.WAIST_LINE_FALLBACK_SHOULDER_FACTOR * shoulderWidth
+    );
+  }
+  return (
+    shoulderY +
+    (hipY - shoulderY) * config.START.WAIST_LINE_TORSO_FRACTION
+  );
+}
+
 export function hasMeaningfulSignMovement(
   anchor: readonly number[],
   current: readonly number[],
@@ -137,16 +155,22 @@ export function evaluateSignBoundary(
 
   const leftHipVisible = isVisiblePoint(landmarks, 6, shoulderVisibility);
   const rightHipVisible = isVisiblePoint(landmarks, 7, shoulderVisibility);
-  const restY =
+  const shoulderY = ((landmarks[1] + landmarks[6]) / 2) * height;
+  const hipY =
     leftHipVisible &&
     rightHipVisible &&
     Number.isFinite(landmarks[31]) &&
     Number.isFinite(landmarks[36])
       ? ((landmarks[31] + landmarks[36]) / 2) * height
-      : ((landmarks[1] + landmarks[6]) / 2) * height +
-        config.TRACKING.HAND_RESCUE_REST_SHOULDER_FACTOR * shoulderWidth;
-  const leftLevel = restY - landmarks[21] * height;
-  const rightLevel = restY - landmarks[26] * height;
+      : null;
+  const waistY = getWaistLineY(
+    shoulderY,
+    hipY,
+    shoulderWidth,
+    config,
+  );
+  const leftLevel = waistY - landmarks[21] * height;
+  const rightLevel = waistY - landmarks[26] * height;
   const validStartPose = leftStartVisible || rightStartVisible;
   const validFeaturePose = leftStartVisible && rightStartVisible;
   const validLoweredPose = leftLowerVisible && rightLowerVisible;
@@ -164,8 +188,8 @@ export function evaluateSignBoundary(
       (rightStartVisible && rightLevel > raiseMargin),
     bothDown:
       validLoweredPose &&
-      leftLevel <= lowerMargin &&
-      rightLevel <= lowerMargin,
+      leftLevel <= -lowerMargin &&
+      rightLevel <= -lowerMargin,
   };
 }
 

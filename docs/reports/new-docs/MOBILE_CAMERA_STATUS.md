@@ -73,16 +73,15 @@ WebRTC, not uploaded to the backend as a sequence of camera images.
   connections across different networks or restrictive NATs are not supported
   reliably.
 - The phone page requires HTTPS for camera access. `python -m backend.run`
-  creates/uses a self-signed certificate covering `localhost` and the current
-  LAN IPs. Accept the certificate warning on the desktop and phone before
-  connecting. If the desktop changes networks, restart the backend so its
-  certificate can cover the current IP.
+  creates/uses a self-signed certificate using the configured certificate
+  names and current LAN IPs. Accept the certificate warning on the desktop and
+  phone before connecting. If the desktop changes networks, restart the backend
+  so its certificate can cover the current IP.
 - The QR URL uses the backend's selected primary LAN IP. VPNs or multiple
   network adapters can make that address unreachable from the phone; the phone
   URL must use an IP reachable on the shared Wi-Fi.
-- The default backend port is 8200. If using a custom port, keep the runner
-  port and `WBSL_PORT` environment value the same; the runner binds its
-  `--port`, while the phone-link response uses `WBSL_PORT`.
+- The runner and phone-link response use `WBSL_BACKEND_PORT` from the root
+  `.env`. A command-line `--port` override is available for temporary runs.
 - Pairing is room-based. The signaling relay keeps peer sockets in process
   memory and does not authenticate accounts. Anyone with the room URL can
   attempt to join that room. A temporary room is a newly generated room code;
@@ -112,7 +111,7 @@ then using only the main toggle can therefore still try the PC camera.
 | Camera permission fails | Open the QR URL in a supported browser and tap **Start camera**; confirm camera permission is allowed. |
 | Desktop waits for the phone | Keep both devices on the same Wi-Fi, scan the current QR, and tap **Start camera** within the 120-second wait. |
 | Offer connects but no video arrives | Check browser WebRTC support, local-network isolation, and desktop/phone connection status. |
-| QR opens the wrong address | Check the selected LAN IP, VPN, network adapters, port, and `WBSL_PORT`. |
+| QR opens the wrong address | Check the selected LAN IP, VPN, network adapters, and `WBSL_BACKEND_PORT` in the root `.env`. |
 | Rear/front camera or torch control is unavailable | The phone/browser may not expose that camera or torch capability. |
 
 ## Implementation references

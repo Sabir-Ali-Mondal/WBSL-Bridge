@@ -5,6 +5,7 @@ import axios from "axios";
 import { APP_CONFIG } from "@/lib/constants";
 
 const API_BASE = APP_CONFIG.apiUrl;
+const API_ORIGIN = new URL(API_BASE).origin;
 
 /**
  * Every row here is read from /api/system/health rather than written by hand.
@@ -21,7 +22,7 @@ export default function AdminSettingsPage() {
   });
 
   const rows: [string, string][] = [
-    ["API PORT", "8200"],
+    ["API ORIGIN", API_ORIGIN],
     ["ACTIVE MODEL", `${health?.active_model ?? "—"} (${health?.model_run ?? "—"})`],
     ["MODEL CONTRACT", `${health?.contract?.kind ?? "—"} · ${health?.contract?.feature_width ?? 98}-dim · ${health?.contract?.frames ?? 64} frames`],
     ["ARCHITECTURE", "BiLSTM + Attention (98-dim shoulder box)"],

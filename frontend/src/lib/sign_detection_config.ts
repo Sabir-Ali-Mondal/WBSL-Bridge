@@ -1,6 +1,8 @@
 export const SIGN_DETECTION_CONFIG = {
   START: {
-    // A wrist above this fraction of shoulder width is considered raised.
+    // Estimate the waist line this far down the torso from shoulders to hips.
+    WAIST_LINE_TORSO_FRACTION: 0.65,
+    // A wrist must clear this margin above the waist line to start.
     HAND_RAISE_MARGIN_SW: 0.05,
     // Shoulders and the raised wrist must meet this visibility to start.
     POSE_VISIBILITY_THRESHOLD: 0.5,
@@ -8,7 +10,7 @@ export const SIGN_DETECTION_CONFIG = {
     CONFIRMATION_FRAMES: 1,
   },
   END: {
-    // A wrist at or below this margin from rest counts as lowered.
+    // Both wrists must clear this margin below the waist line to end.
     HAND_LOWER_MARGIN_SW: 0.18,
     // Lowered wrists use a lower confidence floor than raised wrists.
     LOWERED_WRIST_VISIBILITY_THRESHOLD: 0.25,
@@ -58,8 +60,8 @@ export const SIGN_DETECTION_CONFIG = {
     HAND_RESCUE_PRESENCE_CONFIDENCE: 0.4,
     // Rescue hand tracking uses this minimum tracking confidence.
     HAND_RESCUE_TRACKING_CONFIDENCE: 0.4,
-    // Fallback resting height is measured 1.3 shoulder widths below shoulders.
-    HAND_RESCUE_REST_SHOULDER_FACTOR: 1.3,
+    // Estimate the waist line this far below shoulders when hips are not visible.
+    WAIST_LINE_FALLBACK_SHOULDER_FACTOR: 0.8,
     // Recovered hands farther from their wrist anchor are rejected.
     HAND_RESCUE_MAX_DISTANCE: 0.3,
     // Candidate hands closer than this are treated as duplicate detections.

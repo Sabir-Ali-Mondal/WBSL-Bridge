@@ -14,6 +14,8 @@ function makePose({
   rightWristY = 0.65,
   leftWristVisibility = 1,
   rightWristVisibility = 1,
+  leftHipVisibility = 1,
+  rightHipVisibility = 1,
 } = {}) {
   const landmarks = new Float32Array(8 * 5);
   const setPoint = (index, x, y, visibility) => {
@@ -26,8 +28,8 @@ function makePose({
   setPoint(1, 0.6, 0.4, 1);
   setPoint(4, 0.4, leftWristY, leftWristVisibility);
   setPoint(5, 0.6, rightWristY, rightWristVisibility);
-  setPoint(6, 0.4, 0.65, 1);
-  setPoint(7, 0.6, 0.65, 1);
+  setPoint(6, 0.4, 0.65, leftHipVisibility);
+  setPoint(7, 0.6, 0.65, rightHipVisibility);
   return landmarks;
 }
 
@@ -50,6 +52,40 @@ test("either visible raised wrist starts a sign", () => {
   });
   assert.equal(leftOnly.validStartPose, true);
   assert.equal(leftOnly.raised, true);
+});
+
+test("wrists must cross the waist line to start and drop below it to end", () => {
+  const wristsAtWaist = evaluatePose({
+    leftWristY: 0.58,
+    rightWristY: 0.58,
+  });
+  assert.equal(wristsAtWaist.raised, false);
+  assert.equal(wristsAtWaist.bothDown, false);
+
+  const wristsLowered = evaluatePose({
+    leftWristY: 0.61,
+    rightWristY: 0.61,
+  });
+  assert.equal(wristsLowered.raised, false);
+  assert.equal(wristsLowered.bothDown, true);
+});
+
+test("the fallback waist line rejects visible wrists that are not raised", () => {
+  const handsAtRest = evaluatePose({
+    leftWristY: 0.6,
+    rightWristY: 0.6,
+    leftHipVisibility: 0.1,
+    rightHipVisibility: 0.1,
+  });
+  assert.equal(handsAtRest.raised, false);
+
+  const handRaised = evaluatePose({
+    leftWristY: 0.53,
+    rightWristY: 0.6,
+    leftHipVisibility: 0.1,
+    rightHipVisibility: 0.1,
+  });
+  assert.equal(handRaised.raised, true);
 });
 
 test("one lowered hand does not end a sign while the other is raised", () => {

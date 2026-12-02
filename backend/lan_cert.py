@@ -1,4 +1,4 @@
-"""Self-signed TLS certificate covering localhost + every current LAN IP.
+"""Self-signed TLS certificate covering configured names and current LAN IPs.
 Regenerated automatically when the PC's IP changes (e.g. new hotspot)."""
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import ipaddress
 import os
 import socket
 from pathlib import Path
+
+from backend.config import CERT_DNS_NAMES, CERT_STATIC_IPS, LAN_PROBE_HOST, LAN_PROBE_PORT
 
 CERT_DIR = Path(
     os.environ.get(
@@ -19,11 +21,11 @@ KEY_FILE = CERT_DIR / "lan-key.pem"
 
 
 def local_ipv4s() -> list[str]:
-    ips: set[str] = {"127.0.0.1"}
+    ips: set[str] = set(CERT_STATIC_IPS)
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.settimeout(0.2)
-        s.connect(("8.8.8.8", 80))  # UDP connect sends no packets
+        s.connect((LAN_PROBE_HOST, LAN_PROBE_PORT))
         ips.add(s.getsockname()[0])
         s.close()
     except Exception:
@@ -37,8 +39,17 @@ def local_ipv4s() -> list[str]:
 
 
 def primary_ip() -> str:
-    lan = [i for i in local_ipv4s() if not i.startswith("127.")]
-    return lan[0] if lan else "127.0.0.1"
+    lan = [
+        address
+        for address in local_ipv4s()
+        if not ipaddress.ip_address(address).is_loopback
+    ]
+    if lan:
+        return lan[0]
+    return next(
+        (address for address in CERT_STATIC_IPS if ipaddress.ip_address(address).is_loopback),
+        CERT_STATIC_IPS[0],
+    )
 
 
 def _existing_sans() -> set[str]:
@@ -70,7 +81,7 @@ def ensure_cert(force: bool = False) -> tuple[Path, Path]:
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "WBSL Bridge LAN")])
     now = _dt.datetime.now(_dt.timezone.utc)
-    san = [x509.DNSName("localhost")] + [
+    san = [x509.DNSName(name) for name in CERT_DNS_NAMES] + [
         x509.IPAddress(ipaddress.ip_address(i)) for i in ips
     ]
     cert = (

@@ -6,7 +6,7 @@ simulation, TTS, STT, and Bengali NLG.
 
 Run:
     cd "d:\\Download\\Projects\\WBSL Bridge"
-    & ".venv\\Scripts\\python.exe" -m uvicorn backend.main:app --reload --port 8200
+    & ".venv\\Scripts\\python.exe" -m backend.run --reload
 """
 
 import os
@@ -43,6 +43,14 @@ import threading
 import unicodedata
 from contextlib import asynccontextmanager
 from pathlib import Path
+
+from backend.config import (
+    BACKEND_HOST,
+    BACKEND_PORT,
+    BACKEND_SCHEME,
+    CORS_ORIGINS,
+    PHONE_PUBLIC_BASE_URL,
+)
 
 import cv2
 import numpy as np
@@ -509,11 +517,7 @@ app = FastAPI(title="WBSL Bridge Backend", version="0.2.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "https://sam.tailda5b56.ts.net",
-    ],
+    allow_origins=list(CORS_ORIGINS),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -2308,7 +2312,6 @@ def admin_stats():
 # ─────────────────────────────────────────────
 # PHONE CAMERA (QR pairing + WebRTC signalling)
 # ─────────────────────────────────────────────
-PHONE_PORT = int(os.environ.get("WBSL_PORT", "8200"))
 PHONE_ROOM_FILE = CERT_DIR / "phone_room.txt"
 _signal_peers: dict[tuple[str, str], WebSocket] = {}
 
@@ -2329,12 +2332,13 @@ def phone_link(temp: bool = False):
     """Return the persistent default room, or a one-off temporary room when temp=true."""
     ip = primary_ip()
     room = secrets.token_hex(3).upper() if temp else _get_default_phone_room()
+    base_url = PHONE_PUBLIC_BASE_URL or f"{BACKEND_SCHEME}://{ip}:{BACKEND_PORT}"
     return {
-        "url": f"https://{ip}:{PHONE_PORT}/phone?room={room}",
+        "url": f"{base_url}/phone?room={room}",
         "room": room,
         "temporary": temp,
         "ip": ip,
-        "port": PHONE_PORT,
+        "port": BACKEND_PORT,
         "all_ips": local_ipv4s(),
         "cert_exists": CERT_FILE.exists(),
     }
@@ -2561,6 +2565,12 @@ def phone_page():
 if __name__ == "__main__":
     import uvicorn
     from backend.lan_cert import ensure_cert
-    _cert, _key = ensure_cert()
-    uvicorn.run(app, host="0.0.0.0", port=PHONE_PORT,
-                ssl_certfile=str(_cert), ssl_keyfile=str(_key))
+
+    tls_options = {}
+    if BACKEND_SCHEME == "https":
+        _cert, _key = ensure_cert()
+        tls_options = {
+            "ssl_certfile": str(_cert),
+            "ssl_keyfile": str(_key),
+        }
+    uvicorn.run(app, host=BACKEND_HOST, port=BACKEND_PORT, **tls_options)
