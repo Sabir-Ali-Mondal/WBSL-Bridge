@@ -744,8 +744,9 @@ def init_engine(run_dir: Path, classes: list[str]) -> bool:
     part_mult: dict[str, float] = {}
     tuned_path: Optional[str] = None
     tune_candidates: list[Path] = []
-    if os.environ.get("WBSL_DTW_TUNED"):
-        tune_candidates.append(Path(os.environ["WBSL_DTW_TUNED"]))
+    configured_tuned_path = os.environ.get("WBSL_DTW_TUNED")
+    if configured_tuned_path:
+        tune_candidates.append(Path(configured_tuned_path))
     tune_candidates += [
         run_dir / "hybrid_v2_tuned.json",
         Path(__file__).resolve().parent.parent / "model_training_zone" / "hybrid_v2_tuned.json",
@@ -761,8 +762,11 @@ def init_engine(run_dir: Path, classes: list[str]) -> bool:
                 break
             except Exception as exc:
                 logger.warning(f"[DTW] could not load {cand.name}: {exc}")
-    if tuned_path is None:
-        logger.warning("[DTW] no hybrid_v2_tuned.json found — using DEFAULT PR.")
+    if tuned_path is None and configured_tuned_path:
+        logger.warning(
+            "[DTW] configured tuning file %s was not loaded — using built-in default parameters.",
+            configured_tuned_path,
+        )
 
     pmap, pmap_path = _load_part_map(run_dir, DTW_N_CONTENT)
     if pmap.get("mode") == "single":

@@ -20,6 +20,19 @@ os.environ["TF_CPP_MIN_LOG_LEVEL"] = "2"
 os.environ["ABSL_MIN_LOG_LEVEL"] = "2"
 logging.getLogger("absl").setLevel(logging.ERROR)
 
+
+class _EmotionFrameAccessLogFilter(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        return "/api/stream/emotion-frame" not in record.getMessage()
+
+
+_uvicorn_access_logger = logging.getLogger("uvicorn.access")
+if not any(
+    isinstance(access_filter, _EmotionFrameAccessLogFilter)
+    for access_filter in _uvicorn_access_logger.filters
+):
+    _uvicorn_access_logger.addFilter(_EmotionFrameAccessLogFilter())
+
 import asyncio
 import difflib
 import json
@@ -34,19 +47,27 @@ from pathlib import Path
 import cv2
 import numpy as np
 import onnxruntime as ort
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 # Local imports
 import backend.dtw_engine as dtw_engine
 from backend.extract import (
+    FACE_CACHE_IDX,
     MIN_SPAN_FRAMES,
     N_FEATURES,
     N_FRAMES,
+    frame_in_use,
+    make_hand_holder,
     process_holistic_frame,
     raise_state,
+)
+from backend.landmark_protocol import (
+    MAX_PACKET_BYTES,
+    is_newer_sequence,
+    parse_landmark_packet,
 )
 from backend.emotion_engine import detect_emotion_from_frame, emotion_available
 from backend.streaming import (
@@ -93,6 +114,29 @@ EMOTION_ON_SPAN_END = os.environ.get("WBSL_EMOTION_ON_SPAN_END", "1") == "1"
 
 # MediaPipe's module-level _holistic is shared by every session; serialize it.
 _HOLISTIC_LOCK = threading.Lock()
+_EMOTION_LOCK = threading.Lock()
+MAX_BROWSER_EMOTION_BYTES = 1_000_000
+BROWSER_EMOTION_MIN_INTERVAL_SECONDS = 5.0
+
+
+def _detect_emotion_serialized(frame: np.ndarray) -> dict:
+    with _EMOTION_LOCK:
+        return detect_emotion_from_frame(frame)
+
+
+def _decode_and_detect_browser_emotion(raw: bytes) -> dict:
+    frame = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        raise ValueError("Could not decode emotion image.")
+    if frame.shape[0] > 4096 or frame.shape[1] > 4096:
+        raise ValueError("Emotion image dimensions exceed 4096 pixels.")
+    return detect_emotion_from_frame(frame)
+
+
+def _browser_emotion_status(sess) -> str:
+    if not emotion_available():
+        return "unavailable"
+    return "active" if sess.last_emotion_at is not None else "waiting_for_frame"
 
 
 def _find_classes_file(onnx_file, folder):
@@ -888,27 +932,39 @@ def _pack_skeleton(frame_data: dict | None) -> dict | None:
 
 def _process_decoded_frame_inner(
     sess,
-    fr: np.ndarray,
+    fr: np.ndarray | None,
     mode: str,
     recording: bool,
     timestamp: float,
+    profile: dict,
+    extracted_frame: dict | None = None,
+    browser_extracted: bool = False,
 ) -> dict:
     """Run v2 landmark extraction, span state machine, and hybrid recognition."""
     if sess.mode != mode:
         sess.reset(mode)
 
-    now = time.monotonic()
-    emotion_fresh = (
-        sess.last_emotion_at is None
-        or now - sess.last_emotion_at >= EMOTION_INTERVAL_SECONDS
-    )
-    if emotion_fresh:
-        sess.last_emotion = detect_emotion_from_frame(fr)
-        sess.last_emotion_at = now
-    sess._last_emotion_fresh = emotion_fresh
-    emotion = sess.last_emotion
-    with _HOLISTIC_LOCK:
-        frame_data = process_holistic_frame(fr)
+    if browser_extracted:
+        emotion = sess.last_emotion
+        sess._last_emotion_fresh = False
+    else:
+        now = time.monotonic()
+        emotion_fresh = (
+            sess.last_emotion_at is None
+            or now - sess.last_emotion_at >= EMOTION_INTERVAL_SECONDS
+        )
+        if emotion_fresh:
+            emotion_start = time.perf_counter()
+            sess.last_emotion = _detect_emotion_serialized(fr)
+            profile["emotion_ms"] = (time.perf_counter() - emotion_start) * 1000.0
+            sess.last_emotion_at = now
+        sess._last_emotion_fresh = emotion_fresh
+        emotion = sess.last_emotion
+    if browser_extracted:
+        frame_data = extracted_frame
+    else:
+        with _HOLISTIC_LOCK:
+            frame_data = process_holistic_frame(fr, profile)
     skeleton = _pack_skeleton(frame_data)
     if frame_data is None:
         pose = hands = face = None
@@ -917,7 +973,7 @@ def _process_decoded_frame_inner(
         complete = False
         hands_detected = 0
         raised_now = False
-        lowered_now = True
+        lowered_now = False
         sess._last_raised = False
     else:
         pose = frame_data["pose"]
@@ -975,7 +1031,9 @@ def _process_decoded_frame_inner(
                 "hands_detected": hands_detected,
                 "skeleton": skeleton,
             }
+        clip_start = time.perf_counter()
         clip = dtw_engine.build_clip2(frames_buf, duration, n_tta=4)
+        profile["clip_build_ms"] = (time.perf_counter() - clip_start) * 1000.0
         if clip is None:
             return {
                 "ready": False,
@@ -986,8 +1044,8 @@ def _process_decoded_frame_inner(
                 "hands_detected": hands_detected,
                 "skeleton": skeleton,
             }
-        if EMOTION_ON_SPAN_END:
-            emotion = detect_emotion_from_frame(fr) or emotion
+        if EMOTION_ON_SPAN_END and not browser_extracted:
+            emotion = _detect_emotion_serialized(fr) or emotion
             sess.last_emotion = emotion
             sess.last_emotion_at = time.monotonic()
             sess._last_emotion_fresh = True
@@ -995,6 +1053,7 @@ def _process_decoded_frame_inner(
             clip, emotion, hands_detected,
             fps=getattr(sess, "last_process_fps", None),
         )
+        profile["recognition_ms"] = res.get("infer_ms", 0.0)
         res["skeleton"] = skeleton
         return res
 
@@ -1015,17 +1074,9 @@ def _process_decoded_frame_inner(
         sess.features = []
         sess.timestamps = []
         sess.pre_roll.clear()
-        if len(frames_buf) < MIN_SPAN_FRAMES:
-            return {
-                "ready": False,
-                "buffered": 0,
-                "state": "IDLE",
-                "detail": "span_too_short",
-                "emotion": emotion,
-                "hands_detected": hands_detected,
-                "skeleton": skeleton,
-            }
+        clip_start = time.perf_counter()
         clip = dtw_engine.build_clip2(frames_buf, duration, n_tta=4)
+        profile["clip_build_ms"] = (time.perf_counter() - clip_start) * 1000.0
         if clip is None:
             return {
                 "ready": False,
@@ -1036,8 +1087,8 @@ def _process_decoded_frame_inner(
                 "hands_detected": hands_detected,
                 "skeleton": skeleton,
             }
-        if EMOTION_ON_SPAN_END:
-            emotion = detect_emotion_from_frame(fr) or emotion
+        if EMOTION_ON_SPAN_END and not browser_extracted:
+            emotion = _detect_emotion_serialized(fr) or emotion
             sess.last_emotion = emotion
             sess.last_emotion_at = time.monotonic()
             sess._last_emotion_fresh = True
@@ -1045,6 +1096,7 @@ def _process_decoded_frame_inner(
             clip, emotion, hands_detected,
             fps=getattr(sess, "last_process_fps", None),
         )
+        profile["recognition_ms"] = res.get("infer_ms", 0.0)
         res["skeleton"] = skeleton
         return res
 
@@ -1059,11 +1111,34 @@ def _process_decoded_frame_inner(
     }
 
 
-def _process_decoded_frame(sess, fr, mode, recording, timestamp) -> dict:
-    out = _process_decoded_frame_inner(sess, fr, mode, recording, timestamp)
+def _process_decoded_frame(
+    sess,
+    fr,
+    mode,
+    recording,
+    timestamp,
+    profile: dict | None = None,
+    extracted_frame: dict | None = None,
+    browser_extracted: bool = False,
+) -> dict:
+    profile = profile if profile is not None else {}
+    process_start = time.perf_counter()
+    out = _process_decoded_frame_inner(
+        sess,
+        fr,
+        mode,
+        recording,
+        timestamp,
+        profile,
+        extracted_frame=extracted_frame,
+        browser_extracted=browser_extracted,
+    )
+    profile["server_process_ms"] = (time.perf_counter() - process_start) * 1000.0
+    out["profile"] = profile
     sk = out.get("skeleton") or {}
     present = sk.get("hands_present") or [False, False]
     out["raised"] = bool(getattr(sess, "_last_raised", False))
+    out["awaiting_release"] = bool(sess.need_lower)
     out["face_ok"] = bool(sk.get("face_ok", False))
     out["hands_visible"] = int(sum(1 for p in present if p))
     out["hands_raised"] = int(out.get("hands_detected", 0))
@@ -1071,8 +1146,247 @@ def _process_decoded_frame(sess, fr, mode, recording, timestamp) -> dict:
     out["rec_s"] = (
         round(float(timestamp - sess.timestamps[0]), 2) if sess.timestamps else 0.0
     )
-    out["emotion_fresh"] = bool(getattr(sess, "_last_emotion_fresh", False))
+    out["emotion_fresh"] = (
+        False if browser_extracted else bool(getattr(sess, "_last_emotion_fresh", False))
+    )
+    if browser_extracted:
+        out["emotion_status"] = _browser_emotion_status(sess)
     return out
+
+
+def _process_browser_landmark_packet(sess, packet, packet_bytes: int) -> dict:
+    if packet.pose is None:
+        frame_data = None
+    else:
+        pose = packet.pose[:, :4].astype(np.float32, copy=False)
+        hands = np.full((2, 21, 3), np.nan, np.float32)
+        if packet.left_hand is not None:
+            hands[0] = packet.left_hand[:, :3]
+        if packet.right_hand is not None:
+            hands[1] = packet.right_hand[:, :3]
+        face = np.full((len(FACE_CACHE_IDX), 3), np.nan, np.float32)
+        if packet.face is not None:
+            face[:] = packet.face[:, :3]
+        frame_data = {
+            "pose": pose,
+            "hands": hands,
+            "face": face,
+            "face_ok": packet.face is not None,
+            "in_use": frame_in_use(pose, packet.width, packet.height),
+            "held": np.zeros(2, bool),
+            "W": packet.width,
+            "H": packet.height,
+        }
+
+    sess.max_span_s = packet.max_span_s
+    profile = {
+        "browser_inference_ms": packet.inference_ms,
+        "landmark_packet_bytes": packet_bytes,
+    }
+    return _process_decoded_frame(
+        sess,
+        None,
+        packet.mode,
+        packet.recording,
+        packet.capture_time,
+        profile,
+        extracted_frame=frame_data,
+        browser_extracted=True,
+    )
+
+
+def _browser_landmark_group(
+    frame: dict,
+    field: str,
+    point_count: int,
+    dimensions: int,
+) -> np.ndarray | None:
+    if field not in frame:
+        raise HTTPException(400, f"Landmark frame is missing '{field}'.")
+    points = frame[field]
+    if points is None:
+        return None
+    if not isinstance(points, list) or len(points) != point_count:
+        raise HTTPException(
+            400,
+            f"'{field}' must be null or contain exactly {point_count} points.",
+        )
+    for point in points:
+        if (
+            not isinstance(point, list)
+            or len(point) != dimensions
+            or any(
+                isinstance(value, bool)
+                or not isinstance(value, (int, float))
+                or not math.isfinite(float(value))
+                for value in point
+            )
+        ):
+            raise HTTPException(400, f"'{field}' contains an invalid point.")
+    result = np.asarray(points, dtype=np.float32)
+    if not np.isfinite(result).all():
+        raise HTTPException(400, f"'{field}' contains out-of-range values.")
+    return result
+
+
+def _build_browser_landmark_clip(
+    raw_frames: list,
+    duration: float,
+) -> tuple[dict, int]:
+    if not raw_frames:
+        raise HTTPException(400, "A non-empty landmark sequence is required.")
+    if len(raw_frames) > 600:
+        raise HTTPException(413, "Landmark sequence is too large.")
+
+    frame_data: list[dict | None] = []
+    expected_dimensions: tuple[int, int] | None = None
+    for frame in raw_frames:
+        if not isinstance(frame, dict):
+            raise HTTPException(400, "Every raw landmark frame must be an object.")
+        width = frame.get("width")
+        height = frame.get("height")
+        if (
+            type(width) is not int
+            or type(height) is not int
+            or not 8 <= width <= 8192
+            or not 8 <= height <= 8192
+        ):
+            raise HTTPException(400, "Landmark frame dimensions are invalid.")
+        dimensions = (width, height)
+        if expected_dimensions is None:
+            expected_dimensions = dimensions
+        elif dimensions != expected_dimensions:
+            raise HTTPException(
+                400,
+                "Landmark frame dimensions must remain consistent within a sign.",
+            )
+
+        pose = _browser_landmark_group(frame, "pose", 8, 4)
+        left_hand = _browser_landmark_group(frame, "left_hand", 21, 3)
+        right_hand = _browser_landmark_group(frame, "right_hand", 21, 3)
+        face = _browser_landmark_group(frame, "face", len(FACE_CACHE_IDX), 3)
+        if pose is None:
+            frame_data.append(None)
+            continue
+
+        hands = np.full((2, 21, 3), np.nan, np.float32)
+        if left_hand is not None:
+            hands[0] = left_hand
+        if right_hand is not None:
+            hands[1] = right_hand
+        face_points = np.full((len(FACE_CACHE_IDX), 3), np.nan, np.float32)
+        if face is not None:
+            face_points[:] = face
+        frame_data.append(
+            {
+                "pose": pose,
+                "hands": hands,
+                "face": face_points,
+                "face_ok": face is not None,
+                "in_use": frame_in_use(pose, width, height),
+                "held": np.zeros(2, dtype=bool),
+                "W": width,
+                "H": height,
+            }
+        )
+
+    holder = make_hand_holder()
+    hands_detected = 0
+    for frame in frame_data:
+        if frame is None:
+            continue
+        frame["hands"], frame["held"] = holder(frame["pose"], frame["hands"])
+        hands_detected = max(
+            hands_detected,
+            sum(bool(np.isfinite(hand[0, 0])) for hand in frame["hands"]),
+        )
+
+    clip = dtw_engine.build_clip2(frame_data, duration, n_tta=4)
+    if clip is None:
+        raise HTTPException(422, "No usable landmark frames were received.")
+    return clip, hands_detected
+
+
+@app.post("/api/recognize/landmark-sequence")
+async def recognize_landmark_sequence(payload: dict):
+    """Recognize a browser landmark sequence after backend repair and extraction."""
+    if REGISTRY.session is None:
+        raise HTTPException(503, "No recognition model is loaded.")
+
+    raw_frames = payload.get("raw_frames")
+    if raw_frames is not None:
+        if not isinstance(raw_frames, list):
+            raise HTTPException(400, "'raw_frames' must be a list.")
+        duration = payload.get("duration")
+        if (
+            isinstance(duration, bool)
+            or not isinstance(duration, (int, float))
+            or not math.isfinite(float(duration))
+            or duration < 0
+        ):
+            raise HTTPException(400, "Duration must be a finite non-negative number.")
+        clip, hands_detected = _build_browser_landmark_clip(
+            raw_frames,
+            float(duration),
+        )
+        return _recognize_stream_clip(
+            clip,
+            payload.get("emotion"),
+            hands_detected,
+            fps=None,
+        )
+
+    frames = payload.get("frames")
+    if not isinstance(frames, list) or not frames:
+        raise HTTPException(400, "A non-empty landmark sequence is required.")
+    if len(frames) > 600:
+        raise HTTPException(413, "Landmark sequence is too large.")
+
+    valid = []
+    for frame in frames:
+        if not isinstance(frame, list) or len(frame) != N_FEATURES:
+            raise HTTPException(400, "Every frame must contain exactly 98 features.")
+        arr = np.asarray(frame, dtype=np.float32)
+        if not np.isfinite(arr).all():
+            raise HTTPException(400, "Features must contain only finite values.")
+        valid.append(arr)
+
+    duration = payload.get("duration", 0.0)
+    if not isinstance(duration, (int, float)):
+        duration = 0.0
+    duration = float(duration)
+    if not math.isfinite(duration) or duration < 0:
+        duration = 0.0
+    for arr in valid:
+        arr[97] = duration
+
+    source = np.stack(valid).astype(np.float32, copy=False)
+    if len(source) == N_FRAMES:
+        resampled = source
+    else:
+        indices = np.linspace(0, len(source) - 1, N_FRAMES)
+        lower = np.floor(indices).astype(int)
+        upper = np.ceil(indices).astype(int)
+        weights = (indices - lower)[:, None]
+        resampled = (
+            source[lower] * (1.0 - weights)
+            + source[upper] * weights
+        ).astype(np.float32)
+
+    clip = resampled[None]
+    result = _recognize_stream_clip(
+        {
+            "feats": clip,
+            "variants": [clip],
+            "parts": None,
+            "real": np.ones(N_FRAMES, dtype=bool),
+            "note": "browser landmark sequence",
+        },
+        None,
+        len(valid),
+        fps=None,
+    )
+    return result
 
 
 @app.post("/api/stream/frame")
@@ -1082,6 +1396,8 @@ async def stream_frame(
     mode: str = Form(default="auto"),
     recording: bool = Form(default=False),
     capture_time: float | None = Form(default=None),
+    max_span_s: float = Form(default=6.0),
+    capture_encode_ms: float | None = Form(default=None),
 ):
     if REGISTRY.session is None:
         raise HTTPException(409, "No model loaded.")
@@ -1089,22 +1405,120 @@ async def stream_frame(
         raise HTTPException(422, "mode must be 'auto' or 'manual'")
     if capture_time is not None and not math.isfinite(capture_time):
         raise HTTPException(400, "capture_time must be finite")
+    if not math.isfinite(max_span_s) or not 2.0 <= max_span_s <= 12.0:
+        raise HTTPException(400, "max_span_s must be between 2 and 12 seconds")
+    if capture_encode_ms is not None and (
+        not math.isfinite(capture_encode_ms) or capture_encode_ms < 0
+    ):
+        raise HTTPException(400, "capture_encode_ms must be finite and non-negative")
 
     raw = await file.read()
+    decode_start = time.perf_counter()
     fr = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+    decode_ms = (time.perf_counter() - decode_start) * 1000.0
     if fr is None:
         raise HTTPException(400, detail="Could not decode image")
     sess = get_session(session_id)
+    sess.max_span_s = float(max_span_s)
     timestamp = capture_time if capture_time is not None else time.monotonic()
-    return _process_decoded_frame(sess, fr, mode, recording, timestamp)
+    profile = {"jpeg_bytes": len(raw), "decode_ms": decode_ms}
+    if capture_encode_ms is not None:
+        profile["capture_encode_ms"] = float(capture_encode_ms)
+    return _process_decoded_frame(sess, fr, mode, recording, timestamp, profile)
 
 
-_WS_HEADER_FMT = "<IB3xd"
-_WS_HEADER_SIZE = struct.calcsize(_WS_HEADER_FMT)  # 16 bytes
+@app.post("/api/stream/emotion-frame")
+async def stream_browser_emotion_frame(
+    request: Request,
+    session_id: str = "default",
+    interval_s: float = BROWSER_EMOTION_MIN_INTERVAL_SECONDS,
+):
+    """Process an occasional browser JPEG without entering the sign-frame queue."""
+    if not math.isfinite(interval_s) or interval_s <= 0:
+        raise HTTPException(422, "interval_s must be a positive number.")
+    if not emotion_available():
+        raise HTTPException(503, "Emotion recognition is unavailable.")
+    minimum_interval_s = max(interval_s, BROWSER_EMOTION_MIN_INTERVAL_SECONDS)
+
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            if int(content_length) > MAX_BROWSER_EMOTION_BYTES:
+                raise HTTPException(413, "Emotion image is too large.")
+        except ValueError as exc:
+            raise HTTPException(400, "Invalid Content-Length.") from exc
+
+    sess = get_session(session_id)
+    requested_at = time.monotonic()
+    if (
+        sess.browser_emotion_last_at is not None
+        and requested_at - sess.browser_emotion_last_at < minimum_interval_s
+    ):
+        return JSONResponse(
+            status_code=202,
+            content={"emotion_fresh": False, "emotion_status": "rate_limited"},
+        )
+    if not _EMOTION_LOCK.acquire(blocking=False):
+        return JSONResponse(
+            status_code=202,
+            content={"emotion_fresh": False, "emotion_status": "busy"},
+        )
+
+    sess.browser_emotion_last_at = requested_at
+    inference_task = None
+    try:
+        raw_parts = []
+        raw_size = 0
+        async for part in request.stream():
+            raw_size += len(part)
+            if raw_size > MAX_BROWSER_EMOTION_BYTES:
+                raise HTTPException(413, "Emotion image is too large.")
+            raw_parts.append(part)
+        if not raw_size:
+            raise HTTPException(400, "Emotion image body is empty.")
+
+        started_at = time.perf_counter()
+        inference_task = asyncio.create_task(
+            asyncio.to_thread(_decode_and_detect_browser_emotion, b"".join(raw_parts))
+        )
+        try:
+            emotion = await asyncio.shield(inference_task)
+        except asyncio.CancelledError:
+            try:
+                await asyncio.shield(inference_task)
+            except Exception:
+                pass
+            raise
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+
+        sess.last_emotion = emotion
+        sess.last_emotion_at = time.monotonic()
+        sess._last_emotion_fresh = False
+        return {
+            "emotion": emotion,
+            "emotion_fresh": True,
+            "emotion_status": "active",
+            "processing_ms": round((time.perf_counter() - started_at) * 1000.0, 2),
+            "image_bytes": raw_size,
+        }
+    finally:
+        _EMOTION_LOCK.release()
+
+
+_WS_HEADER_FMT = "<IB3xdd"
+_WS_HEADER_SIZE = struct.calcsize(_WS_HEADER_FMT)  # 24 bytes
+_WS_PROFILE_FMT = "<IB3xddf"
+_WS_PROFILE_HEADER_SIZE = struct.calcsize(_WS_PROFILE_FMT)  # 28 bytes
+_WS_PROFILE_FLAG = 4
 
 
 @app.websocket("/api/stream/ws")
-async def stream_ws(websocket: WebSocket, session_id: str = "default"):
+async def stream_ws(
+    websocket: WebSocket,
+    session_id: str = "default",
+    max_span_s: float = 6.0,
+):
     """Persistent WebSocket stream with bounded latest-frame queue (drops stale frames)."""
     await websocket.accept()
     if REGISTRY.session is None:
@@ -1112,6 +1526,10 @@ async def stream_ws(websocket: WebSocket, session_id: str = "default"):
         return
 
     sess = get_session(session_id)
+    if not math.isfinite(max_span_s) or not 2.0 <= max_span_s <= 12.0:
+        await websocket.close(code=1008, reason="max_span_s must be between 2 and 12 seconds")
+        return
+    sess.max_span_s = float(max_span_s)
     latest_lock = asyncio.Lock()
     has_frame = asyncio.Event()
     latest_item: dict | None = None
@@ -1123,17 +1541,31 @@ async def stream_ws(websocket: WebSocket, session_id: str = "default"):
         try:
             while True:
                 msg = await websocket.receive()
+                received_at = time.perf_counter()
                 if msg.get("type") == "websocket.disconnect":
                     break
                 data = msg.get("bytes")
                 if not data or len(data) <= _WS_HEADER_SIZE:
                     continue
-                seq, flags, capture_time = struct.unpack_from(_WS_HEADER_FMT, data, 0)
+                seq, flags, capture_time, max_span_s = struct.unpack_from(
+                    _WS_HEADER_FMT, data, 0
+                )
+                capture_encode_ms = None
+                header_size = _WS_HEADER_SIZE
+                if flags & _WS_PROFILE_FLAG:
+                    if len(data) <= _WS_PROFILE_HEADER_SIZE:
+                        continue
+                    capture_encode_ms = struct.unpack_from("<f", data, 24)[0]
+                    if not math.isfinite(capture_encode_ms) or capture_encode_ms < 0:
+                        capture_encode_ms = None
+                    header_size = _WS_PROFILE_HEADER_SIZE
                 mode = "manual" if (flags & 1) else "auto"
                 recording = bool(flags & 2)
                 if not math.isfinite(capture_time):
                     capture_time = time.monotonic()
-                jpeg_bytes = data[_WS_HEADER_SIZE:]
+                if not math.isfinite(max_span_s) or not 2.0 <= max_span_s <= 12.0:
+                    max_span_s = 6.0
+                jpeg_bytes = data[header_size:]
                 async with latest_lock:
                     if latest_item is not None:
                         dropped_frames += 1
@@ -1142,6 +1574,9 @@ async def stream_ws(websocket: WebSocket, session_id: str = "default"):
                         "mode": mode,
                         "recording": recording,
                         "capture_time": capture_time,
+                        "max_span_s": float(max_span_s),
+                        "capture_encode_ms": capture_encode_ms,
+                        "received_at": received_at,
                         "jpeg": jpeg_bytes,
                     }
                     has_frame.set()
@@ -1168,20 +1603,34 @@ async def stream_ws(websocket: WebSocket, session_id: str = "default"):
                 if closed:
                     break
                 continue
+            queue_wait_ms = max(
+                0.0, (time.perf_counter() - item["received_at"]) * 1000.0
+            )
 
             def _run_one():
+                sess.max_span_s = float(item["max_span_s"])
+                decode_start = time.perf_counter()
                 fr = cv2.imdecode(
                     np.frombuffer(item["jpeg"], np.uint8), cv2.IMREAD_COLOR
                 )
+                decode_ms = (time.perf_counter() - decode_start) * 1000.0
                 if fr is None:
                     return None
                 try:
+                    profile = {
+                        "jpeg_bytes": len(item["jpeg"]),
+                        "decode_ms": decode_ms,
+                        "queue_wait_ms": queue_wait_ms,
+                    }
+                    if item["capture_encode_ms"] is not None:
+                        profile["capture_encode_ms"] = item["capture_encode_ms"]
                     return _process_decoded_frame(
                         sess,
                         fr,
                         item["mode"],
                         item["recording"],
                         item["capture_time"],
+                        profile,
                     )
                 except Exception as exc:
                     import traceback
@@ -1224,6 +1673,137 @@ async def stream_ws(websocket: WebSocket, session_id: str = "default"):
         for t in (recv_task, proc_task):
             if not t.done():
                 t.cancel()
+
+
+@app.websocket("/api/stream/landmarks")
+async def stream_landmarks(websocket: WebSocket, session_id: str = "default"):
+    """Experimental landmark-only stream with a one-packet latest-frame queue."""
+    await websocket.accept()
+    if REGISTRY.session is None:
+        await websocket.close(code=1013, reason="No model loaded.")
+        return
+
+    sess = get_session(session_id)
+    latest_lock = asyncio.Lock()
+    has_packet = asyncio.Event()
+    latest_item = None
+    dropped_packets = 0
+    closed = False
+    last_seq = None
+
+    async def receiver():
+        nonlocal latest_item, dropped_packets, closed, last_seq
+        try:
+            while True:
+                data = await websocket.receive_bytes()
+                if len(data) > MAX_PACKET_BYTES:
+                    await websocket.close(code=1009, reason="Landmark packet too large.")
+                    break
+                try:
+                    packet = parse_landmark_packet(data, session_id)
+                except ValueError as exc:
+                    logging.warning("Rejected landmark packet: %s", exc)
+                    await websocket.close(code=1008, reason=str(exc)[:123])
+                    break
+
+                if not is_newer_sequence(packet.seq, last_seq):
+                    await websocket.close(
+                        code=1008, reason="Stale or duplicate landmark sequence."
+                    )
+                    break
+                last_seq = packet.seq
+
+                async with latest_lock:
+                    if latest_item is not None:
+                        dropped_packets += 1
+                    latest_item = {
+                        "packet": packet,
+                        "packet_bytes": len(data),
+                        "received_at": time.perf_counter(),
+                    }
+                    has_packet.set()
+        except WebSocketDisconnect:
+            pass
+        except RuntimeError as exc:
+            logging.info("Landmark WebSocket receiver stopped: %s", exc)
+            try:
+                await websocket.close(code=1003, reason="Binary landmark packets required.")
+            except RuntimeError as close_exc:
+                logging.debug("Landmark WebSocket already closed: %s", close_exc)
+        finally:
+            closed = True
+            has_packet.set()
+
+    async def processor():
+        nonlocal latest_item
+        ema_proc_dt = 0.05
+        last_done = time.perf_counter()
+        while True:
+            await has_packet.wait()
+            async with latest_lock:
+                item = latest_item
+                latest_item = None
+                has_packet.clear()
+                dropped = dropped_packets
+            if item is None:
+                if closed:
+                    break
+                continue
+
+            packet = item["packet"]
+            queue_wait_ms = max(
+                0.0, (time.perf_counter() - item["received_at"]) * 1000.0
+            )
+
+            try:
+                result = await asyncio.to_thread(
+                    _process_browser_landmark_packet,
+                    sess,
+                    packet,
+                    item["packet_bytes"],
+                )
+                result["profile"]["queue_wait_ms"] = queue_wait_ms
+            except Exception:
+                logging.exception("Browser landmark frame processing failed.")
+                result = {
+                    "ready": False,
+                    "state": sess.state,
+                    "detail": "frame_error",
+                    "emotion": sess.last_emotion,
+                    "emotion_fresh": False,
+                    "emotion_status": _browser_emotion_status(sess),
+                    "profile": {
+                        "browser_inference_ms": packet.inference_ms,
+                        "landmark_packet_bytes": item["packet_bytes"],
+                        "queue_wait_ms": queue_wait_ms,
+                    },
+                }
+
+            now = time.perf_counter()
+            dt = now - last_done
+            last_done = now
+            if 0.0 < dt < 2.0:
+                ema_proc_dt = 0.85 * ema_proc_dt + 0.15 * dt
+            result["seq"] = packet.seq
+            result["process_fps"] = round(1.0 / max(ema_proc_dt, 1e-4), 1)
+            result["dropped_frames"] = dropped
+            sess.last_process_fps = result["process_fps"]
+            try:
+                await websocket.send_json(result)
+            except WebSocketDisconnect:
+                break
+            except RuntimeError as exc:
+                logging.info("Landmark WebSocket sender stopped: %s", exc)
+                break
+
+    recv_task = asyncio.create_task(receiver())
+    proc_task = asyncio.create_task(processor())
+    try:
+        await asyncio.gather(recv_task, proc_task)
+    finally:
+        for task in (recv_task, proc_task):
+            if not task.done():
+                task.cancel()
 
 
 @app.get("/api/coverage")

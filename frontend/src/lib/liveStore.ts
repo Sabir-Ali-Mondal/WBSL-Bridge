@@ -50,11 +50,13 @@ export interface LiveState {
   state: string;
   mode: string;
   raised: boolean;
+  awaitingRelease: boolean;
   faceOk: boolean;
   handsVisible: number;
   handsRaised: number;
   recS: number;
   recN: number;
+  inactivityS: number;
   processFps: number;
   captureFps: number;
   droppedFrames: number;
@@ -69,11 +71,13 @@ export const live: LiveState = {
   state: "IDLE",
   mode: "auto",
   raised: false,
+  awaitingRelease: false,
   faceOk: false,
   handsVisible: 0,
   handsRaised: 0,
   recS: 0,
   recN: 0,
+  inactivityS: 0,
   processFps: 0,
   captureFps: 0,
   droppedFrames: 0,
@@ -107,11 +111,13 @@ export function resetLive() {
     skeletonAt: 0,
     state: "IDLE",
     raised: false,
+    awaitingRelease: false,
     faceOk: false,
     handsVisible: 0,
     handsRaised: 0,
     recS: 0,
     recN: 0,
+    inactivityS: 0,
     processFps: 0,
     droppedFrames: 0,
     inferMs: 0,

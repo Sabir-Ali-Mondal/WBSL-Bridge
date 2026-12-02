@@ -60,7 +60,7 @@ RAISE_START_MARGIN = 0.10
 RAISE_STOP_MARGIN = 0.05
 RAISE_CONFIRM_FRAMES = 3
 LOWER_CONFIRM_FRAMES = 6
-MAX_SPAN_S = 7.0
+MAX_SPAN_S = 6.0
 MIN_SPAN_FRAMES = 12
 HOLD_MAX_AGE = 4
 LIVE_WIDTH = 480
@@ -179,6 +179,7 @@ def _rescue_hands_roi(
     pose: np.ndarray,
     hands: np.ndarray,
     in_use: np.ndarray,
+    profile: dict | None = None,
 ) -> np.ndarray:
     """Multi-scale ROI hand rescue + full-frame fallback (dl_nondl_recognize_v2.py)."""
     import cv2
@@ -198,6 +199,8 @@ def _rescue_hands_roi(
             (256, 256),
             interpolation=cv2.INTER_CUBIC,
         )
+        if profile is not None:
+            profile["hands_rescue_calls"] = profile.get("hands_rescue_calls", 0) + 1
         r = _hands_det.process(crop)
         out = []
         for hl in r.multi_hand_landmarks or []:
@@ -231,6 +234,8 @@ def _rescue_hands_roi(
 
     still = [h for h in missing if np.isnan(hands[h, 0, 0])]
     if still:
+        if profile is not None:
+            profile["hands_rescue_calls"] = profile.get("hands_rescue_calls", 0) + 1
         r2 = _hands_det.process(rgb)
         if r2.multi_hand_landmarks:
             best = {}
@@ -309,32 +314,60 @@ def raise_levels(pose: np.ndarray, W: int, H: int):
 
 
 def raise_state(pose: np.ndarray, W: int, H: int) -> tuple[bool, bool]:
-    """Return (raised_now, lowered_now) using v2 hysteresis thresholds."""
+    """Return raised if either wrist is up, lowered only if both are down.
+
+    Wrists with low pose visibility are ignored entirely: MediaPipe keeps
+    emitting wrist landmarks even when the hands are not in frame, and a
+    low-confidence wrist can sit above the rest line and fake a raise. A
+    missing wrist cannot count as a both-hands-down signal.
+    """
     levels, fin, ok = raise_levels(pose, W, H)
-    if not ok or not fin.any():
+    fin = fin & (pose[[P_LWR, P_RWR], 3] >= VIS_MIN)
+    if not ok:
         return False, False
-    vals = levels[fin]
-    return bool((vals > RAISE_START_MARGIN).any()), bool((vals < RAISE_STOP_MARGIN).all())
+    raised = bool((levels[fin] > RAISE_START_MARGIN).any())
+    both_visible = bool(fin.all())
+    lowered = both_visible and bool((levels < RAISE_STOP_MARGIN).all())
+    return raised, lowered
 
 
-def process_holistic_frame(frame_bgr: np.ndarray) -> dict | None:
+def process_holistic_frame(
+    frame_bgr: np.ndarray, profile: dict | None = None
+) -> dict | None:
     """Enhance frame, run Holistic, and apply multi-scale ROI hand rescue."""
     import cv2
 
+    frame_start = time.perf_counter()
     fh, fw = frame_bgr.shape[:2]
+    stage_start = time.perf_counter()
     small = (
         cv2.resize(frame_bgr, (LIVE_WIDTH, int(round(fh * LIVE_WIDTH / fw))))
         if fw > LIVE_WIDTH
         else frame_bgr
     )
+    if profile is not None:
+        profile["resize_ms"] = (time.perf_counter() - stage_start) * 1000.0
+    stage_start = time.perf_counter()
     small_enh = enhance_image(small)
+    if profile is not None:
+        profile["enhance_ms"] = (time.perf_counter() - stage_start) * 1000.0
     H_img, W_img = small_enh.shape[:2]
+    stage_start = time.perf_counter()
     rgb = cv2.cvtColor(small_enh, cv2.COLOR_BGR2RGB)
     rgb.flags.writeable = False
+    if profile is not None:
+        profile["color_convert_ms"] = (time.perf_counter() - stage_start) * 1000.0
+    stage_start = time.perf_counter()
     res = _holistic.process(rgb)
+    if profile is not None:
+        profile["holistic_ms"] = (time.perf_counter() - stage_start) * 1000.0
     if not res.pose_landmarks:
+        if profile is not None:
+            profile["hands_rescue_calls"] = 0
+            profile["frame_extract_ms"] = (time.perf_counter() - frame_start) * 1000.0
         return None
 
+    stage_start = time.perf_counter()
     pose = np.full((8, 4), np.nan, np.float32)
     pose[:, 3] = 0.0
     landmarks = res.pose_landmarks.landmark
@@ -354,12 +387,21 @@ def process_holistic_frame(frame_bgr: np.ndarray) -> dict | None:
             hands[h] = _lm(hand_landmarks.landmark, range(21))
 
     in_use = frame_in_use(pose, W_img, H_img)
-    hands = _rescue_hands_roi(rgb, pose, hands, in_use)
+    rescue_profile = {"hands_rescue_calls": 0} if profile is not None else None
+    hands = _rescue_hands_roi(rgb, pose, hands, in_use, rescue_profile)
+    if profile is not None:
+        profile["hands_rescue_ms"] = (time.perf_counter() - stage_start) * 1000.0
+        profile["hands_rescue_calls"] = rescue_profile["hands_rescue_calls"]
+    stage_start = time.perf_counter()
 
     face = np.full((len(FACE_CACHE_IDX), 3), np.nan, np.float32)
     face_ok = bool(res.face_landmarks)
     if face_ok:
         face = _lm(res.face_landmarks.landmark, FACE_CACHE_IDX)
+
+    if profile is not None:
+        profile["landmark_pack_ms"] = (time.perf_counter() - stage_start) * 1000.0
+        profile["frame_extract_ms"] = (time.perf_counter() - frame_start) * 1000.0
 
     return {
         "pose": pose,

@@ -2,12 +2,19 @@
 
 import React, { useState, useEffect, useRef } from "react";
 import { CameraFramingGuide } from "@/components/camera/CameraFramingGuide";
-import { FramingWarningArea } from "@/components/camera/FramingWarningArea";
+
 import { HolisticSkeletonOverlay } from "@/components/camera/HolisticSkeletonOverlay";
 import { V2DebugPanel } from "@/components/camera/V2DebugPanel";
 import { live, setLive, emitResult, resetLive } from "@/lib/liveStore";
+import { SIGN_DETECTION_CONFIG } from "@/lib/sign_detection_config";
 import {
-  Camera,
+  evaluateSignBoundary,
+  getSignEndDeadline,
+  hasMeaningfulSignMovement,
+  isSignLongEnoughForRecognition,
+  isRecognitionSessionCurrent,
+} from "@/lib/signDetectionRules";
+import {
   CameraOff,
   Volume2,
   Trash2,
@@ -17,6 +24,7 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   NotebookPen,
+  Monitor,
   ScanFace,
   Smartphone,
   QrCode,
@@ -37,10 +45,9 @@ import { BackendStatus } from "@/components/status/BackendStatus";
 const API_BASE = "https://localhost:8200";
 const WS_BASE = "wss://localhost:8200";
 const NOTES_STORAGE_KEY = "wbsl-conversation-notes";
-const CAPTURE_INTERVAL_MS = 33; // 30 FPS target
 const JPEG_QUALITY = 0.95;
-const MAX_PENDING_FRAMES = 3;
 const LIVE_UI_FLUSH_MS = 100;
+const BROWSER_EMOTION_JPEG_QUALITY = 0.82;
 
 interface Prediction {
   detected: boolean;
@@ -56,6 +63,90 @@ interface Prediction {
 }
 
 type CameraSource = "pc" | "phone";
+type ExtractionMode = "server" | "browser";
+const BROWSER_EMOTION_INTERVAL_SECONDS = 5;
+
+function hasHandTrackingChanged(
+  anchor: readonly number[],
+  current: readonly number[],
+): boolean {
+  return anchor[95] !== current[95] || anchor[96] !== current[96];
+}
+
+type BrowserWorkerResponse =
+  | {
+      type: "ready";
+      provider: "GPU" | "CPU";
+      handRescueWarning?: string;
+    }
+  | { type: "closed" }
+  | {
+      type: "warning";
+      feature: "hand-recovery" | "image-enhancement";
+      message: string;
+    }
+  | {
+      type: "frame";
+      seq: number;
+      captureTime: number;
+      maxSpanS: number;
+      width: number;
+      height: number;
+      poseCount: number;
+      leftCount: number;
+      rightCount: number;
+      faceCount: number;
+      rawLeftCount: number;
+      rawRightCount: number;
+      inferenceMs: number;
+      landmarks: ArrayBuffer;
+      rawLandmarks: ArrayBuffer;
+      features: number[];
+    }
+  | { type: "error"; message: string; fatal: boolean };
+
+interface BrowserRawLandmarkFrame {
+  width: number;
+  height: number;
+  pose: number[][] | null;
+  left_hand: number[][] | null;
+  right_hand: number[][] | null;
+  face: number[][] | null;
+}
+
+function unpackBrowserRawFrame(
+  message: Extract<BrowserWorkerResponse, { type: "frame" }>,
+): BrowserRawLandmarkFrame {
+  const values = new Float32Array(message.rawLandmarks);
+  const readGroup = (
+    firstPoint: number,
+    count: number,
+    expectedCount: number,
+    dimensions: number,
+  ): number[][] | null => {
+    if (count !== expectedCount) return null;
+    const points: number[][] = [];
+    for (let point = 0; point < expectedCount; point++) {
+      const start = (firstPoint + point) * 5;
+      const coordinates = Array.from(
+        values.subarray(start, start + dimensions),
+      );
+      if (!coordinates.every(Number.isFinite)) return null;
+      points.push(coordinates);
+    }
+    return points;
+  };
+
+  return {
+    width: message.width,
+    height: message.height,
+    pose: readGroup(0, message.poseCount, 8, 4),
+    left_hand: readGroup(8, message.rawLeftCount, 21, 3),
+    right_hand: readGroup(29, message.rawRightCount, 21, 3),
+    face: readGroup(50, message.faceCount, 21, 3),
+  };
+}
+
 interface PhoneLink {
   url: string;
   room: string;
@@ -116,11 +207,14 @@ interface StreamResult {
   hands_raised?: number;
   rec_s?: number;
   rec_n?: number;
+  awaiting_release?: boolean;
   seq?: number;
   process_fps?: number;
   dropped_frames?: number;
+  profile?: Record<string, number>;
   skeleton?: any;
   emotion_fresh?: boolean;
+  emotion_status?: string;
 }
 
 interface CatalogSign {
@@ -133,10 +227,6 @@ const floatPanelCls =
 const insetCls = "rounded-xl bg-black/35";
 const softPillBtn =
   "inline-flex items-center gap-1.5 rounded-lg bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-text-secondary transition-colors hover:bg-white/10 hover:text-text-primary active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40";
-const softPrimaryBtn =
-  "inline-flex items-center justify-center gap-2 rounded-lg bg-accent-primary/15 px-4 py-1.5 text-xs font-semibold text-accent-primary transition-colors hover:bg-accent-primary/25 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40";
-const softDangerBtn =
-  "inline-flex items-center gap-1.5 rounded-lg bg-status-error/10 px-3 py-1.5 text-xs font-semibold text-status-error transition-colors hover:bg-status-error/20 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40";
 const segCls = "flex rounded-lg bg-black/40 p-1";
 const segBtnCls = "rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors";
 const segActiveCls = "bg-white/10 text-text-primary";
@@ -172,6 +262,11 @@ const EMOTION_FACE_EMOJIS: Record<string, string> = {
   neutral: "😐",
 };
 
+// Normalize gloss labels for TTS: GOOD_MORNING -> "good morning"
+function normalizeGlossSpeech(gloss: string): string {
+  return gloss.replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
 function emotionScore(
   scores: Record<string, number> | undefined,
   name: string
@@ -187,12 +282,25 @@ export default function SignToTextPage() {
   const streamRef = useRef<MediaStream | null>(null);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const browserWorkerRef = useRef<Worker | null>(null);
+  const extractionModeRef = useRef<ExtractionMode>("browser");
+  const browserWorkerBusyRef = useRef(false);
+  const browserWorkerReadyRef = useRef(false);
+  const browserWorkerGenerationRef = useRef(0);
   const wsReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wsReconnectAttemptRef = useRef(0);
   const cameraActiveRef = useRef(false);
+  const cameraStartGenerationRef = useRef(0);
   const pendingFramesRef = useRef(0);
   const frameSeqRef = useRef(0);
+  const frameSentAtRef = useRef(new Map<number, number>());
+  const profileSamplesRef = useRef<Record<string, number>[]>([]);
   const lastWsMsgAtRef = useRef(0);
+  const lastHttpResultAtRef = useRef(0);
+  const httpResultEmaSecondsRef = useRef(0.05);
+  const browserEmotionInFlightRef = useRef(false);
+  const lastBrowserEmotionAtRef = useRef(0);
+  const emotionAvailableRef = useRef(true);
   const lastVideoTimeRef = useRef(-1);
   const lastCaptureAtRef = useRef(0);
   const captureEmaDtRef = useRef(1 / 30);
@@ -205,6 +313,47 @@ export default function SignToTextPage() {
     fps: number;
   } | null>(null);
   const lastStateRef = useRef("IDLE");
+  const realtimeRawFramesRef = useRef<BrowserRawLandmarkFrame[]>([]);
+  const realtimeRawFrameIndexRef = useRef(0);
+  const realtimeRawFrameStrideRef = useRef(1);
+  const realtimeRecordingStartRef = useRef<number | null>(null);
+  const realtimeLastFeatureRef = useRef<number[] | null>(null);
+  const realtimeLastMovementAtRef = useRef(0);
+  const realtimeRaisedConfirmRef = useRef(0);
+  const realtimeLowerConfirmRef = useRef(0);
+  const realtimeNeedLowerRef = useRef(false);
+  const realtimeTrackingLostAtRef = useRef<number | null>(null);
+  const realtimeSignCounterRef = useRef(0);
+  const realtimeRecognitionQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const realtimeRecognitionAbortControllerRef =
+    useRef<AbortController | null>(null);
+
+  const recordProfileSample = (profile: Record<string, number>) => {
+    profileSamplesRef.current.push(profile);
+    if (profileSamplesRef.current.length < 60) return;
+
+    const samples = profileSamplesRef.current;
+    const keys = new Set(samples.flatMap((sample) => Object.keys(sample)));
+    const summary: Record<string, { mean: number; p95: number }> = {};
+    for (const key of keys) {
+      const values = samples
+        .map((sample) => sample[key])
+        .filter((value): value is number => Number.isFinite(value))
+        .sort((left, right) => left - right);
+      if (!values.length) continue;
+      summary[key] = {
+        mean: Number(
+          (values.reduce((sum, value) => sum + value, 0) / values.length).toFixed(2)
+        ),
+        p95: Number(values[Math.ceil(values.length * 0.95) - 1].toFixed(2)),
+      };
+    }
+    console.info(
+      `[Sign-to-Text] ${extractionModeRef.current} mode: last 60 processed-frame profile`,
+      summary,
+    );
+    profileSamplesRef.current = [];
+  };
 
   const sessionIdRef = useRef<string>(
     typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -230,6 +379,7 @@ export default function SignToTextPage() {
   const [certNeeded, setCertNeeded] = useState(false);
   const phoneSigRef = useRef<WebSocket | null>(null);
   const phonePcRef = useRef<RTCPeerConnection | null>(null);
+  const phoneStreamCancelRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     sessionIdRef.current = newSessionId();
@@ -238,7 +388,7 @@ export default function SignToTextPage() {
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [showSkeleton, setShowSkeleton] = useState(true);
-  const [showThreshold, setShowThreshold] = useState(false);
+  const [showOptions, setShowOptions] = useState(false);
   const [prediction, setPrediction] = useState<Prediction | null>(null);
   const [detectedHistory, setDetectedHistory] = useState<DetectedSign[]>([]);
   const [, setIsProcessing] = useState(false);
@@ -251,6 +401,8 @@ export default function SignToTextPage() {
     margin: number;
   } | null>(null);
 
+  const [liveSpeak, setLiveSpeak] = useState(false);
+  const liveSpeakRef = useRef(false);
   const [autoDetect, setAutoDetect] = useState(true);
   const autoDetectRef = useRef(autoDetect);
   const [streamState, setStreamState] = useState("IDLE");
@@ -267,13 +419,16 @@ export default function SignToTextPage() {
   const emotionCountsRef = useRef<Record<string, number>>({});
   const emotionCollectionActiveRef = useRef(false);
   const emotionSummary = summarizeEmotionCounts(emotionCounts);
-  const [confidenceThreshold, setConfidenceThreshold] = useState(0.15);
+  const [confidenceThreshold, setConfidenceThreshold] = useState(0.30);
   const confidenceThresholdRef = useRef(confidenceThreshold);
+  const [timeThreshold, setTimeThreshold] = useState(
+    SIGN_DETECTION_CONFIG.END.INACTIVITY_TIMEOUT_DEFAULT_MS / 1000,
+  );
+  const timeThresholdRef = useRef(timeThreshold);
 
   const [buffered, setBuffered] = useState(0);
   const [captureFps, setCaptureFps] = useState(0);
-  const [processFps, setProcessFps] = useState(0);
-  const [wsConnected, setWsConnected] = useState(false);
+  const [, setProcessFps] = useState(0);
   const [hudView, setHudView] = useState<"simple" | "detailed">("simple");
 
   const [bengaliOutput, setBengaliOutput] = useState("");
@@ -333,9 +488,15 @@ export default function SignToTextPage() {
     autoDetectRef.current = autoDetect;
   }, [autoDetect]);
   useEffect(() => {
+    liveSpeakRef.current = liveSpeak;
+    if (!liveSpeak && typeof window !== "undefined") window.speechSynthesis?.cancel();
+  }, [liveSpeak]);
+  useEffect(() => {
     confidenceThresholdRef.current = confidenceThreshold;
   }, [confidenceThreshold]);
-
+  useEffect(() => {
+    timeThresholdRef.current = timeThreshold;
+  }, [timeThreshold]);
   useEffect(() => {
     if (historyScrollRef.current) {
       historyScrollRef.current.scrollTo({
@@ -374,7 +535,8 @@ export default function SignToTextPage() {
       .then((res) => {
         if (cancelled) return;
         setBackendOnline(true);
-        setEmotionAvailable(!!res.data.emotion_available);
+        emotionAvailableRef.current = !!res.data.emotion_available;
+        setEmotionAvailable(emotionAvailableRef.current);
         if (res.data.contract) {
           setContract(res.data.contract);
         }
@@ -403,6 +565,450 @@ export default function SignToTextPage() {
     };
   }, []);
 
+  const stopBrowserWorker = () => {
+    browserWorkerGenerationRef.current += 1;
+    const worker = browserWorkerRef.current;
+    browserWorkerRef.current = null;
+    browserWorkerReadyRef.current = false;
+    browserWorkerBusyRef.current = false;
+    if (worker) {
+      worker.postMessage({ type: "close" });
+    }
+  };
+
+  const abortRealtimeRecognition = () => {
+    const controller = realtimeRecognitionAbortControllerRef.current;
+    realtimeRecognitionAbortControllerRef.current = null;
+    controller?.abort();
+  };
+
+  const submitRealtimeSign = (
+    frames: BrowserRawLandmarkFrame[],
+    duration: number,
+  ) => {
+    if (
+      frames.length <
+      SIGN_DETECTION_CONFIG.RECORDING.MIN_VALID_LANDMARK_FRAMES
+    ) {
+      return;
+    }
+    const submittedSessionId = sessionIdRef.current;
+    const submittedStartGeneration = cameraStartGenerationRef.current;
+    const isCurrentSession = () =>
+      isRecognitionSessionCurrent(
+        cameraActiveRef.current,
+        sessionIdRef.current,
+        submittedSessionId,
+        cameraStartGenerationRef.current,
+        submittedStartGeneration,
+      );
+    realtimeSignCounterRef.current += 1;
+    const signId = `${submittedSessionId}-${realtimeSignCounterRef.current}`;
+    setStreamState("PROCESSING");
+
+    realtimeRecognitionQueueRef.current = realtimeRecognitionQueueRef.current
+      .then(async () => {
+        if (
+          SIGN_DETECTION_CONFIG.SESSION.PREVENT_POST_STOP_SUBMISSIONS &&
+          !isCurrentSession()
+        ) {
+          return;
+        }
+        const controller = new AbortController();
+        realtimeRecognitionAbortControllerRef.current = controller;
+        try {
+          const res = await axios.post<StreamResult>(
+            `${API_BASE}/api/recognize/landmark-sequence`,
+            {
+              sign_id: signId,
+              raw_frames: frames,
+              duration,
+              emotion: emotion?.dominant ?? null,
+            },
+            {
+              timeout: SIGN_DETECTION_CONFIG.RECOGNITION.REQUEST_TIMEOUT_MS,
+              signal: controller.signal,
+            },
+          );
+          if (!isCurrentSession()) return;
+          live.inferMs = res.data.infer_ms ?? live.inferMs;
+          live.result = {
+            label: res.data.label ?? "",
+            confidence: res.data.confidence ?? 0,
+            flag: res.data.flag,
+            low: res.data.low,
+            note: res.data.note,
+            tta_stability: res.data.tta_stability,
+            r_best: res.data.r_best,
+            dtw_active: res.data.dtw_active,
+            infer_ms: res.data.infer_ms,
+            debug: res.data.debug ?? null,
+          };
+          live.resultAt = performance.now();
+          emitResult();
+          setRecognitionNotice(null);
+          setStreamState(
+            realtimeRecordingStartRef.current !== null ? "SIGN" : "IDLE",
+          );
+          commitFromStream(res.data);
+        } catch (error) {
+          if (controller.signal.aborted || !isCurrentSession()) return;
+          const detail = axios.isAxiosError(error)
+            ? error.response?.data?.detail || error.message
+            : error instanceof Error
+              ? error.message
+              : "Recognition failed.";
+          setRecognitionNotice(`Recognition failed: ${detail}`);
+          setStreamState(
+            realtimeRecordingStartRef.current !== null ? "SIGN" : "IDLE",
+          );
+        } finally {
+          if (realtimeRecognitionAbortControllerRef.current === controller) {
+            realtimeRecognitionAbortControllerRef.current = null;
+          }
+        }
+      })
+      .catch((error) => {
+        if (!isCurrentSession()) return;
+        console.error("Unexpected realtime recognition queue failure", error);
+        const detail =
+          error instanceof Error ? error.message : "Recognition failed.";
+        setRecognitionNotice(`Recognition failed: ${detail}`);
+        setStreamState(
+          realtimeRecordingStartRef.current !== null ? "SIGN" : "IDLE",
+        );
+      });
+  };
+
+  const finalizeRealtimeSign = (endedAt: number, waitForLower = false) => {
+    const rawFrames = realtimeRawFramesRef.current;
+    const startedAt = realtimeRecordingStartRef.current;
+    if (waitForLower) realtimeNeedLowerRef.current = true;
+    realtimeRawFramesRef.current = [];
+    realtimeRawFrameIndexRef.current = 0;
+    realtimeRawFrameStrideRef.current = 1;
+    realtimeRecordingStartRef.current = null;
+    realtimeLastFeatureRef.current = null;
+    realtimeLastMovementAtRef.current = 0;
+    realtimeTrackingLostAtRef.current = null;
+    realtimeLowerConfirmRef.current = 0;
+    setLive({
+      state: "IDLE",
+      raised: false,
+      awaitingRelease: realtimeNeedLowerRef.current,
+      recS: 0,
+      recN: 0,
+      inactivityS: 0,
+    });
+    if (
+      rawFrames.length <
+        SIGN_DETECTION_CONFIG.RECORDING.MIN_VALID_LANDMARK_FRAMES ||
+      startedAt === null
+    ) {
+      setStreamState("IDLE");
+      return;
+    }
+    setBuffered(0);
+    const durationMs = endedAt - startedAt;
+    if (
+      !isSignLongEnoughForRecognition(
+        durationMs,
+        SIGN_DETECTION_CONFIG,
+      )
+    ) {
+      const minimumSeconds =
+        SIGN_DETECTION_CONFIG.RECORDING.MIN_SUBMISSION_DURATION_MS / 1000;
+      setRecognitionNotice(
+        `Sign was shorter than ${minimumSeconds.toFixed(1)} seconds and was not sent for recognition.`,
+      );
+      setStreamState("IDLE");
+      return;
+    }
+    const duration = durationMs / 1000;
+    submitRealtimeSign(rawFrames, duration);
+  };
+
+  const finalizeRealtimeSignIfDue = (now: number) => {
+    const startedAt = realtimeRecordingStartRef.current;
+    if (startedAt === null) return false;
+
+    const inactivityAt = realtimeLastMovementAtRef.current || startedAt;
+    const deadline = getSignEndDeadline(
+      now,
+      startedAt,
+      inactivityAt,
+      timeThresholdRef.current * 1000,
+      realtimeTrackingLostAtRef.current,
+      SIGN_DETECTION_CONFIG,
+    );
+    if (!deadline) return false;
+
+    realtimeRaisedConfirmRef.current = 0;
+    finalizeRealtimeSign(deadline.endedAt, true);
+    return true;
+  };
+
+  const processRealtimeBrowserFrame = (
+    message: Extract<BrowserWorkerResponse, { type: "frame" }>,
+    rawFrame: BrowserRawLandmarkFrame,
+  ) => {
+    const now = message.captureTime * 1000;
+    const values = new Float32Array(message.landmarks);
+    const boundary = evaluateSignBoundary(
+      values,
+      message.poseCount,
+      message.width,
+      message.height,
+      SIGN_DETECTION_CONFIG,
+    );
+    const raised = boundary.validStartPose && boundary.raised;
+    const bothDown = boundary.bothDown;
+    const validFeatureFrame =
+      boundary.validFeaturePose &&
+      message.faceCount === 21 &&
+      (message.leftCount === 21 || message.rightCount === 21) &&
+      message.features.length === 98 &&
+      message.features.every(Number.isFinite) &&
+      (message.features[95] === 1 || message.features[96] === 1);
+
+    if (boundary.validLoweredPose) realtimeTrackingLostAtRef.current = null;
+    else if (realtimeTrackingLostAtRef.current === null) {
+      realtimeTrackingLostAtRef.current = now;
+    }
+
+    const isRecording = realtimeRecordingStartRef.current !== null;
+
+    if (isRecording) {
+      const startedAt = realtimeRecordingStartRef.current;
+      if (startedAt !== null) {
+        const hardDeadline =
+          startedAt + SIGN_DETECTION_CONFIG.RECORDING.MAX_DURATION_MS;
+        if (now >= hardDeadline) {
+          realtimeRaisedConfirmRef.current = 0;
+          finalizeRealtimeSign(hardDeadline, !bothDown);
+          return;
+        }
+      }
+      if (!bothDown && finalizeRealtimeSignIfDue(now)) return;
+    }
+
+    if (!isRecording && realtimeNeedLowerRef.current) {
+      realtimeRaisedConfirmRef.current = 0;
+      if (boundary.validLoweredPose && bothDown) {
+        realtimeLowerConfirmRef.current += 1;
+        if (
+          realtimeLowerConfirmRef.current >=
+          SIGN_DETECTION_CONFIG.END.RELEASE_LATCH_CONFIRMATION_FRAMES
+        ) {
+          realtimeNeedLowerRef.current = false;
+          realtimeLowerConfirmRef.current = 0;
+        }
+      } else {
+        realtimeLowerConfirmRef.current = 0;
+      }
+      return;
+    }
+
+    if (!isRecording) {
+      if (raised) realtimeRaisedConfirmRef.current += 1;
+      else realtimeRaisedConfirmRef.current = 0;
+      if (
+        realtimeRaisedConfirmRef.current >=
+        SIGN_DETECTION_CONFIG.START.CONFIRMATION_FRAMES
+      ) {
+        realtimeRawFramesRef.current = [rawFrame];
+        realtimeRawFrameIndexRef.current = 1;
+        realtimeRawFrameStrideRef.current = 1;
+        realtimeRecordingStartRef.current = now;
+        realtimeRaisedConfirmRef.current = 0;
+        realtimeLowerConfirmRef.current = 0;
+        realtimeLastFeatureRef.current = null;
+        realtimeLastMovementAtRef.current = now;
+        realtimeTrackingLostAtRef.current = boundary.validLoweredPose
+          ? null
+          : now;
+        setStreamState("SIGN");
+      }
+    } else {
+      if (
+        realtimeRawFrameIndexRef.current %
+          realtimeRawFrameStrideRef.current ===
+        0
+      ) {
+        realtimeRawFramesRef.current.push(rawFrame);
+        if (
+          realtimeRawFramesRef.current.length >=
+          SIGN_DETECTION_CONFIG.RECORDING.MAX_RAW_LANDMARK_FRAMES
+        ) {
+          realtimeRawFramesRef.current =
+            realtimeRawFramesRef.current.filter((_, index) => index % 2 === 0);
+          realtimeRawFrameStrideRef.current *= 2;
+        }
+      }
+      realtimeRawFrameIndexRef.current += 1;
+      setBuffered(realtimeRawFramesRef.current.length);
+
+      const previous = realtimeLastFeatureRef.current;
+      if (validFeatureFrame) {
+        if (!previous) {
+          realtimeLastFeatureRef.current = message.features;
+        } else if (
+          hasMeaningfulSignMovement(
+            previous,
+            message.features,
+            SIGN_DETECTION_CONFIG,
+          )
+        ) {
+          realtimeLastMovementAtRef.current = now;
+          realtimeLastFeatureRef.current = message.features;
+        } else if (hasHandTrackingChanged(previous, message.features)) {
+          realtimeLastFeatureRef.current = message.features;
+        }
+      }
+
+      if (bothDown) realtimeLowerConfirmRef.current += 1;
+      else realtimeLowerConfirmRef.current = 0;
+
+      if (
+        realtimeLowerConfirmRef.current >=
+        SIGN_DETECTION_CONFIG.END.BOTH_HANDS_DOWN_CONFIRMATION_FRAMES
+      ) {
+        realtimeRaisedConfirmRef.current = 0;
+        finalizeRealtimeSign(now);
+        return;
+      }
+
+      finalizeRealtimeSignIfDue(now);
+    }
+  };
+
+  const handleBrowserWorkerMessage = (
+    message: BrowserWorkerResponse,
+    receivedAt: number,
+  ) => {
+    if (message.type === "closed") {
+      return;
+    }
+    if (message.type === "ready") {
+      browserWorkerReadyRef.current = true;
+      setRecognitionNotice(
+        message.handRescueWarning
+          ? `Browser hand recovery unavailable: ${message.handRescueWarning}. Holistic tracking remains active.`
+          : null,
+      );
+      return;
+    }
+    if (message.type === "warning") {
+      setRecognitionNotice(
+        `${message.feature === "image-enhancement" ? "Browser image enhancement" : "Browser hand recovery"} was disabled: ${message.message}`,
+      );
+      return;
+    }
+    if (message.type === "error") {
+      browserWorkerBusyRef.current = false;
+      if (message.fatal) {
+        browserWorkerReadyRef.current = false;
+      }
+      setRecognitionNotice(
+        `Browser MediaPipe ${message.fatal ? "initialization" : "inference"} failed: ${message.message}`,
+      );
+      return;
+    }
+
+    browserWorkerBusyRef.current = false;
+    if (!cameraActiveRef.current) return;
+    processRealtimeBrowserFrame(message, unpackBrowserRawFrame(message));
+
+    const values = new Float32Array(message.landmarks);
+    const pointAt = (index: number) => {
+      const offset = index * 5;
+      return [
+        values[offset],
+        values[offset + 1],
+        values[offset + 2],
+        Number.isFinite(values[offset + 3]) ? values[offset + 3] : 0,
+      ];
+    };
+    const pose: (number[] | null)[] = [];
+    if (message.poseCount === 8) {
+      for (let i = 0; i < 8; i++) {
+        pose.push(pointAt(i));
+      }
+    }
+    const hands: ((number[] | null)[] | null)[] = [null, null];
+    for (let hand = 0; hand < 2; hand++) {
+      const count = hand === 0 ? message.leftCount : message.rightCount;
+      if (count === 21) {
+        hands[hand] = [];
+        const firstPoint = 8 + hand * 21;
+        for (let i = 0; i < 21; i++) {
+          hands[hand]!.push(pointAt(firstPoint + i));
+        }
+      }
+    }
+    const faceFull: (number[] | null)[] = [];
+    if (message.faceCount === 21) {
+      const firstFacePoint = 8 + 2 * 21;
+      for (let i = 0; i < 21; i++) {
+        faceFull.push(pointAt(firstFacePoint + i));
+      }
+    }
+    const startedAt = realtimeRecordingStartRef.current;
+    const captureAt = message.captureTime * 1000;
+    setLive({
+      skeleton: {
+        pose,
+        hands,
+        face: faceFull,
+        face_full: faceFull,
+        hands_present: [
+          message.leftCount === 21,
+          message.rightCount === 21,
+        ],
+        W: message.width,
+        H: message.height,
+      },
+      skeletonAt: receivedAt,
+      faceOk: message.faceCount === 21,
+      handsVisible: Number(message.leftCount === 21) + Number(message.rightCount === 21),
+      state: startedAt !== null ? "SIGN" : "IDLE",
+      raised: startedAt !== null,
+      awaitingRelease: realtimeNeedLowerRef.current,
+      recS: startedAt === null ? 0 : Math.max(0, (captureAt - startedAt) / 1000),
+      inactivityS:
+        startedAt === null
+          ? 0
+          : Math.max(0, (captureAt - realtimeLastMovementAtRef.current) / 1000),
+      recN: realtimeRawFramesRef.current.length,
+    });
+  };
+
+  const startBrowserWorker = () => {
+    stopBrowserWorker();
+    const worker = new Worker(
+      new URL("../../workers/signToTextHolistic.worker.ts", import.meta.url),
+      { type: "module" },
+    );
+    browserWorkerRef.current = worker;
+    worker.onmessage = (event: MessageEvent<BrowserWorkerResponse>) => {
+      if (event.data.type === "closed") {
+        worker.terminate();
+        return;
+      }
+      if (browserWorkerRef.current !== worker) return;
+      handleBrowserWorkerMessage(event.data, performance.now());
+    };
+    worker.onerror = (event) => {
+      if (browserWorkerRef.current !== worker) return;
+      browserWorkerReadyRef.current = false;
+      browserWorkerBusyRef.current = false;
+      setRecognitionNotice(
+        `Browser MediaPipe worker failed: ${event.message || "unknown worker error"}`,
+      );
+    };
+    worker.postMessage({ type: "init" });
+  };
+
   const closeStreamSocket = () => {
     if (wsReconnectTimerRef.current) {
       clearTimeout(wsReconnectTimerRef.current);
@@ -421,7 +1027,6 @@ export default function SignToTextPage() {
       wsRef.current = null;
     }
     pendingFramesRef.current = 0;
-    setWsConnected(false);
   };
 
   const connectStreamSocket = () => {
@@ -429,29 +1034,59 @@ export default function SignToTextPage() {
     closeStreamSocket();
     pendingFramesRef.current = 0;
     try {
-      const ws = new WebSocket(
-        `${WS_BASE}/api/stream/ws?session_id=${encodeURIComponent(
-          sessionIdRef.current
-        )}`
-      );
+      const wsUrl =
+        extractionModeRef.current === "browser"
+          ? `${WS_BASE}/api/stream/landmarks?session_id=${encodeURIComponent(
+              sessionIdRef.current,
+            )}`
+          : `${WS_BASE}/api/stream/ws?session_id=${encodeURIComponent(
+              sessionIdRef.current,
+            )}&max_span_s=${encodeURIComponent(timeThresholdRef.current)}`;
+      const ws = new WebSocket(wsUrl);
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {
         wsReconnectAttemptRef.current = 0;
         pendingFramesRef.current = 0;
         lastWsMsgAtRef.current = performance.now();
-        setWsConnected(true);
       };
       ws.onmessage = (event) => {
         lastWsMsgAtRef.current = performance.now();
         try {
           const data: StreamResult = JSON.parse(String(event.data));
+          let roundTripMs: number | undefined;
 
           // Authoritative backpressure: pending = frames sent after the last acked seq.
           // The server only replies to frames it actually processes (stale frames are
           // dropped with no reply), so counting replies would leak +1 per dropped frame.
           if (typeof data.seq === "number") {
+            const sentAt = frameSentAtRef.current.get(data.seq);
+            if (sentAt !== undefined) {
+              roundTripMs = performance.now() - sentAt;
+              frameSentAtRef.current.delete(data.seq);
+            }
             const d = (frameSeqRef.current - data.seq) >>> 0;
             pendingFramesRef.current = d < 1_000_000 ? d : 0;
+          }
+
+          if (data.profile) {
+            const profile = { ...data.profile };
+            if (roundTripMs !== undefined) {
+              profile.round_trip_ms = roundTripMs;
+              profile.round_trip_overhead_ms = Math.max(
+                0,
+                roundTripMs -
+                  (profile.server_process_ms ?? 0) -
+                  (profile.decode_ms ?? 0) -
+                  (profile.queue_wait_ms ?? 0)
+              );
+            }
+            if (typeof data.process_fps === "number") {
+              profile.process_fps = data.process_fps;
+            }
+            if (typeof data.dropped_frames === "number") {
+              profile.dropped_frames = data.dropped_frames;
+            }
+            recordProfileSample(profile);
           }
 
           if (data.type === "result" || data.ready) {
@@ -478,6 +1113,7 @@ export default function SignToTextPage() {
             state: data.state ?? live.state,
             mode: "auto",
             raised: !!data.raised,
+            awaitingRelease: !!data.awaiting_release,
             faceOk: !!data.face_ok,
             handsVisible: data.hands_visible ?? 0,
             handsRaised: data.hands_raised ?? 0,
@@ -500,10 +1136,18 @@ export default function SignToTextPage() {
       ws.onerror = () => {
         // onclose handles reconnect
       };
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         wsRef.current = null;
+        frameSentAtRef.current.clear();
         pendingFramesRef.current = 0;
-        setWsConnected(false);
+        if (
+          extractionModeRef.current === "browser" &&
+          (event.code === 1008 || event.code === 1009)
+        ) {
+          setRecognitionNotice(
+            `Landmark stream rejected: ${event.reason || "invalid protocol packet"}`,
+          );
+        }
         if (cameraActiveRef.current) {
           const attempt = wsReconnectAttemptRef.current;
           wsReconnectAttemptRef.current = Math.min(attempt + 1, 5);
@@ -515,7 +1159,6 @@ export default function SignToTextPage() {
       };
       wsRef.current = ws;
     } catch {
-      setWsConnected(false);
     }
   };
 
@@ -533,16 +1176,27 @@ export default function SignToTextPage() {
     phoneSigRef.current = null;
   };
 
-  const openPhoneQr = async (temp = false): Promise<PhoneLink | null> => {
+  const cancelPendingPhoneStream = () => {
+    const cancel = phoneStreamCancelRef.current;
+    phoneStreamCancelRef.current = null;
+    cancel?.();
+  };
+
+  const openPhoneQr = async (
+    temp = false,
+    isCurrent: () => boolean = () => true,
+  ): Promise<PhoneLink | null> => {
     try {
       const res = await axios.get<PhoneLink>(
         `${API_BASE}/api/phone/link${temp ? "?temp=true" : ""}`
       );
+      if (!isCurrent()) return null;
       setPhoneLink(res.data);
       setShowQr(true);
       setCertNeeded(false);
       return res.data;
     } catch {
+      if (!isCurrent()) return null;
       setCertNeeded(true);
       toast.error("Backend HTTPS not reachable. Accept the certificate first.");
       return null;
@@ -551,6 +1205,7 @@ export default function SignToTextPage() {
 
   const acquirePhoneStream = (room: string) =>
     new Promise<MediaStream>((resolve, reject) => {
+      cancelPendingPhoneStream();
       closePhoneLink();
       const sig = new WebSocket(`${WS_BASE}/ws/signal/${room}/viewer`);
       phoneSigRef.current = sig;
@@ -558,9 +1213,18 @@ export default function SignToTextPage() {
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
+        phoneStreamCancelRef.current = null;
         closePhoneLink();
         reject(new Error("Phone did not connect. Scan the QR and tap Start camera."));
       }, 120000);
+      const cancel = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        closePhoneLink();
+        reject(new Error("Phone camera connection cancelled."));
+      };
+      phoneStreamCancelRef.current = cancel;
 
       const send = (o: unknown) => {
         if (sig.readyState === WebSocket.OPEN) sig.send(JSON.stringify(o));
@@ -572,6 +1236,7 @@ export default function SignToTextPage() {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        phoneStreamCancelRef.current = null;
         closePhoneLink();
         reject(new Error("Signalling server unreachable. Accept the certificate first."));
       };
@@ -598,6 +1263,7 @@ export default function SignToTextPage() {
               if (!settled) {
                 settled = true;
                 clearTimeout(timer);
+                phoneStreamCancelRef.current = null;
                 resolve(s);
               }
             };
@@ -618,9 +1284,12 @@ export default function SignToTextPage() {
     source: CameraSource = cameraSourceRef.current,
     opts?: { device?: string; link?: PhoneLink }
   ) => {
+    const startGeneration = ++cameraStartGenerationRef.current;
+    abortRealtimeRecognition();
     setCameraError(null);
     cameraActiveRef.current = false;
     closeStreamSocket();
+    stopBrowserWorker();
     if (intervalRef.current) {
       clearInterval(intervalRef.current);
       intervalRef.current = null;
@@ -629,60 +1298,118 @@ export default function SignToTextPage() {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    cancelPendingPhoneStream();
     closePhoneLink();
     setCameraActive(false);
+    realtimeRawFramesRef.current = [];
+    realtimeRawFrameIndexRef.current = 0;
+    realtimeRawFrameStrideRef.current = 1;
+    realtimeRecordingStartRef.current = null;
+    realtimeLastFeatureRef.current = null;
+    realtimeLastMovementAtRef.current = 0;
+    realtimeTrackingLostAtRef.current = null;
+    realtimeRaisedConfirmRef.current = 0;
+    realtimeLowerConfirmRef.current = 0;
+    realtimeNeedLowerRef.current = false;
+    setBuffered(0);
+    setStreamState("IDLE");
 
+    let stream: MediaStream | null = null;
     try {
       sessionIdRef.current = newSessionId();
-      let stream: MediaStream;
+      realtimeSignCounterRef.current = 0;
 
       if (source === "phone") {
-        const link = opts?.link ?? phoneLink ?? (await openPhoneQr());
+        const link =
+          opts?.link ??
+          phoneLink ??
+          (await openPhoneQr(
+            false,
+            () => startGeneration === cameraStartGenerationRef.current,
+          ));
+        if (startGeneration !== cameraStartGenerationRef.current) return;
         if (!link) throw new Error("Could not create the phone link.");
         setShowQr(true);
         setPhoneStatus("waiting for phone");
         stream = await acquirePhoneStream(link.room);
+        if (startGeneration !== cameraStartGenerationRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         setShowQr(false);
       } else {
         const id = opts?.device ?? deviceIdRef.current;
         stream = await navigator.mediaDevices.getUserMedia({
           video: {
             ...(id ? { deviceId: { exact: id } } : { facingMode: "user" }),
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+            width: { ideal: 1920 },
+            height: { ideal: 1080 },
             aspectRatio: { ideal: 16 / 9 },
             frameRate: { ideal: 30, max: 30 },
           },
           audio: false,
         });
+        if (startGeneration !== cameraStartGenerationRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
         setVideoMirrored(true);
         try {
           const list = await navigator.mediaDevices.enumerateDevices();
+          if (startGeneration !== cameraStartGenerationRef.current) {
+            stream.getTracks().forEach((track) => track.stop());
+            return;
+          }
           setVideoDevices(list.filter((d) => d.kind === "videoinput"));
         } catch { }
       }
 
+      if (startGeneration !== cameraStartGenerationRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
       streamRef.current = stream;
       if (videoRef.current) videoRef.current.srcObject = stream;
+      lastBrowserEmotionAtRef.current = 0;
+      profileSamplesRef.current = [];
+      if (extractionModeRef.current === "browser") {
+        startBrowserWorker();
+      }
       cameraSourceRef.current = source;
       setCameraSource(source);
       cameraActiveRef.current = true;
       lastVideoTimeRef.current = -1;
       lastCaptureAtRef.current = 0;
+      lastHttpResultAtRef.current = 0;
+      httpResultEmaSecondsRef.current = 0.05;
       frameSeqRef.current = 0;
-      lastWsMsgAtRef.current = performance.now();
+      lastWsMsgAtRef.current = 0;
       setCameraActive(true);
       resetLive();
-      connectStreamSocket();
+      if (extractionModeRef.current !== "browser") {
+        connectStreamSocket();
+      }
       if (!intervalRef.current) {
         intervalRef.current = setInterval(
           () => void doStreamTick(performance.now() / 1000),
-          CAPTURE_INTERVAL_MS
+          SIGN_DETECTION_CONFIG.CONTINUOUS_DETECTION.CAPTURE_INTERVAL_MS,
         );
       }
     } catch (err) {
+      if (startGeneration !== cameraStartGenerationRef.current) {
+        stream?.getTracks().forEach((track) => track.stop());
+        return;
+      }
       cameraActiveRef.current = false;
+      closeStreamSocket();
+      stopBrowserWorker();
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
+      if (videoRef.current) videoRef.current.srcObject = null;
       setCameraActive(false);
+      cancelPendingPhoneStream();
       closePhoneLink();
       const msg = err instanceof Error ? err.message : "Camera unavailable.";
       setCameraError(
@@ -695,8 +1422,12 @@ export default function SignToTextPage() {
   };
 
   const stopCamera = () => {
+    cameraStartGenerationRef.current += 1;
+    abortRealtimeRecognition();
     cameraActiveRef.current = false;
     closeStreamSocket();
+    stopBrowserWorker();
+    cancelPendingPhoneStream();
     closePhoneLink();
     setShowQr(false);
     setPhoneStatus("idle");
@@ -721,17 +1452,31 @@ export default function SignToTextPage() {
     sessionIdRef.current = newSessionId();
     setBuffered(0);
     setStreamState("IDLE");
+    realtimeRawFramesRef.current = [];
+    realtimeRawFrameIndexRef.current = 0;
+    realtimeRawFrameStrideRef.current = 1;
+    realtimeRecordingStartRef.current = null;
+    realtimeLastFeatureRef.current = null;
+    realtimeLastMovementAtRef.current = 0;
+    realtimeTrackingLostAtRef.current = null;
+    realtimeRaisedConfirmRef.current = 0;
+    realtimeLowerConfirmRef.current = 0;
+    realtimeNeedLowerRef.current = false;
   };
 
   useEffect(() => {
     return () => {
+      cameraStartGenerationRef.current += 1;
+      abortRealtimeRecognition();
       cameraActiveRef.current = false;
       closeStreamSocket();
+      cancelPendingPhoneStream();
       closePhoneLink();
       if (intervalRef.current) {
         clearInterval(intervalRef.current);
         intervalRef.current = null;
       }
+      stopBrowserWorker();
       if (streamRef.current) {
         streamRef.current.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
@@ -938,6 +1683,12 @@ export default function SignToTextPage() {
       resetEmotionCollection();
       emotionCollectionActiveRef.current = true;
     }
+    if (liveSpeakRef.current && typeof window !== "undefined" && "speechSynthesis" in window) {
+      const u = new SpeechSynthesisUtterance(normalizeGlossSpeech(gloss));
+      u.lang = "bn-IN";
+      u.rate = 1.1;
+      window.speechSynthesis.speak(u);
+    }
     setDetectedHistory((prev) => [...prev, { gloss }]);
   };
 
@@ -1037,7 +1788,177 @@ export default function SignToTextPage() {
     }
   };
 
+  const maybeSendBrowserEmotionFrame = (captureTime: number) => {
+    const video = videoRef.current;
+    if (
+      !cameraActiveRef.current ||
+      extractionModeRef.current !== "browser" ||
+      !emotionAvailableRef.current ||
+      browserEmotionInFlightRef.current ||
+      !video ||
+      !video.videoWidth ||
+      video.readyState < 2 ||
+      captureTime - lastBrowserEmotionAtRef.current <
+        BROWSER_EMOTION_INTERVAL_SECONDS
+    ) {
+      return;
+    }
+
+    browserEmotionInFlightRef.current = true;
+    lastBrowserEmotionAtRef.current = captureTime;
+    const sessionId = sessionIdRef.current;
+    const scale = Math.min(1, 480 / video.videoWidth);
+    const width = Math.round(video.videoWidth * scale);
+    const height = Math.round(video.videoHeight * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const context = canvas.getContext("2d");
+    if (!context) {
+      browserEmotionInFlightRef.current = false;
+      return;
+    }
+    context.drawImage(video, 0, 0, width, height);
+
+    void new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, "image/jpeg", BROWSER_EMOTION_JPEG_QUALITY),
+    )
+      .then(async (blob) => {
+        if (!blob) throw new Error("Could not encode the emotion image.");
+        if (
+          !cameraActiveRef.current ||
+          sessionId !== sessionIdRef.current ||
+          extractionModeRef.current !== "browser"
+        ) {
+          return;
+        }
+
+        const requestStartedAt = performance.now();
+        const response = await axios.post<{
+          emotion?: EmotionResult | null;
+          emotion_fresh?: boolean;
+          emotion_status?: string;
+          processing_ms?: number;
+        }>(`${API_BASE}/api/stream/emotion-frame`, blob, {
+          params: {
+            session_id: sessionId,
+            interval_s: BROWSER_EMOTION_INTERVAL_SECONDS,
+          },
+          headers: { "Content-Type": "image/jpeg" },
+          timeout: 6000,
+        });
+
+        recordProfileSample({
+          emotion_image_bytes: blob.size,
+          emotion_image_round_trip_ms: performance.now() - requestStartedAt,
+          emotion_image_processing_ms: response.data.processing_ms ?? 0,
+        });
+        if (
+          sessionId !== sessionIdRef.current ||
+          extractionModeRef.current !== "browser"
+        ) {
+          return;
+        }
+        if (response.data.emotion_fresh) {
+          const sample = response.data.emotion ?? null;
+          setEmotion(sample);
+          if (emotionCollectionActiveRef.current) recordEmotionSample(sample);
+        } else if (response.data.emotion_status === "unavailable") {
+          emotionAvailableRef.current = false;
+          setEmotionAvailable(false);
+        }
+      })
+      .catch((error: unknown) => {
+        if (
+          sessionId !== sessionIdRef.current ||
+          extractionModeRef.current !== "browser"
+        ) {
+          return;
+        }
+        const status = axios.isAxiosError(error)
+          ? error.response?.status
+          : undefined;
+        if (status === 503) {
+          emotionAvailableRef.current = false;
+          setEmotionAvailable(false);
+          return;
+        }
+        console.warn("[Sign-to-Text] Browser emotion snapshot failed.", error);
+      })
+      .finally(() => {
+        browserEmotionInFlightRef.current = false;
+      });
+  };
+
+  const doBrowserStreamTick = async (captureTime: number) => {
+    if (finalizeRealtimeSignIfDue(performance.now())) return;
+
+    const video = videoRef.current;
+    if (!video || !video.videoWidth || video.readyState < 2) return;
+    if (video.currentTime === lastVideoTimeRef.current) return;
+    maybeSendBrowserEmotionFrame(captureTime);
+    if (!browserWorkerReadyRef.current || !browserWorkerRef.current) return;
+    if (browserWorkerBusyRef.current) return;
+
+    const nowPerf = performance.now();
+    if (lastCaptureAtRef.current > 0) {
+      const dtSec = (nowPerf - lastCaptureAtRef.current) / 1000;
+      if (dtSec > 0 && dtSec < 1) {
+        captureEmaDtRef.current =
+          0.85 * captureEmaDtRef.current + 0.15 * dtSec;
+        setCaptureFps(
+          Math.round(1 / Math.max(captureEmaDtRef.current, 1e-4)),
+        );
+      }
+    }
+    lastCaptureAtRef.current = nowPerf;
+    lastVideoTimeRef.current = video.currentTime;
+
+    const seq = (frameSeqRef.current + 1) >>> 0;
+    const generation = browserWorkerGenerationRef.current;
+    browserWorkerBusyRef.current = true;
+    try {
+      const bitmap = await createImageBitmap(video);
+      const worker = browserWorkerRef.current;
+      if (
+        generation !== browserWorkerGenerationRef.current ||
+        !cameraActiveRef.current ||
+        !worker ||
+        !browserWorkerReadyRef.current
+      ) {
+        bitmap.close();
+        if (generation === browserWorkerGenerationRef.current) {
+          browserWorkerBusyRef.current = false;
+        }
+        return;
+      }
+      worker.postMessage(
+        {
+          type: "frame",
+          bitmap,
+          seq,
+          captureTime,
+          maxSpanS: timeThresholdRef.current,
+        },
+        [bitmap],
+      );
+    } catch (error) {
+      if (generation === browserWorkerGenerationRef.current) {
+        browserWorkerBusyRef.current = false;
+      }
+      setRecognitionNotice(
+        error instanceof Error
+          ? `Could not capture browser frame: ${error.message}`
+          : "Could not capture browser frame.",
+      );
+    }
+  };
+
   const doStreamTick = async (captureTime: number) => {
+    if (extractionModeRef.current === "browser") {
+      await doBrowserStreamTick(captureTime);
+      return;
+    }
     const video = videoRef.current;
     const canvas = canvasRef.current;
 
@@ -1051,14 +1972,20 @@ export default function SignToTextPage() {
       // If the server has gone quiet while the ledger is full, reset the ledger
       // instead of stalling forever.
       if (
-        pendingFramesRef.current >= MAX_PENDING_FRAMES &&
-        performance.now() - lastWsMsgAtRef.current > 1500
+        pendingFramesRef.current >=
+          SIGN_DETECTION_CONFIG.CONTINUOUS_DETECTION
+            .MAX_PENDING_STREAM_FRAMES &&
+        performance.now() - lastWsMsgAtRef.current >
+          SIGN_DETECTION_CONFIG.CONTINUOUS_DETECTION.STREAM_ACK_TIMEOUT_MS
       ) {
         pendingFramesRef.current = 0;
       }
       if (
-        pendingFramesRef.current >= MAX_PENDING_FRAMES ||
-        ws.bufferedAmount > 256 * 1024
+        pendingFramesRef.current >=
+          SIGN_DETECTION_CONFIG.CONTINUOUS_DETECTION
+            .MAX_PENDING_STREAM_FRAMES ||
+        ws.bufferedAmount >
+          SIGN_DETECTION_CONFIG.CONTINUOUS_DETECTION.MAX_PENDING_STREAM_BYTES
       ) {
         return; // Drop stale frame instead of building backlog
       }
@@ -1086,28 +2013,44 @@ export default function SignToTextPage() {
     }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+    const captureEncodeStartedAt = performance.now();
     ctx.drawImage(video, 0, 0, targetW, targetH);
 
     const blob = await new Promise<Blob | null>((resolve) =>
       canvas.toBlob(resolve, "image/jpeg", JPEG_QUALITY)
     );
     if (!blob) return;
+    let captureEncodeMs = performance.now() - captureEncodeStartedAt;
 
     if (useWs && ws.readyState === WebSocket.OPEN) {
       const seq = (frameSeqRef.current = (frameSeqRef.current + 1) >>> 0);
-      const flags = 0;
       const jpegBuf = await blob.arrayBuffer();
-      const packet = new ArrayBuffer(16 + jpegBuf.byteLength);
+      captureEncodeMs = performance.now() - captureEncodeStartedAt;
+      const flags = 4;
+      const packet = new ArrayBuffer(28 + jpegBuf.byteLength);
       const view = new DataView(packet);
       view.setUint32(0, seq, true);
       view.setUint8(4, flags);
       view.setFloat64(8, captureTime, true);
-      new Uint8Array(packet, 16).set(new Uint8Array(jpegBuf));
+      view.setFloat64(16, timeThresholdRef.current, true);
+      view.setFloat32(24, captureEncodeMs, true);
+      new Uint8Array(packet, 28).set(new Uint8Array(jpegBuf));
 
       pendingFramesRef.current += 1;
       try {
+        frameSentAtRef.current.set(seq, performance.now());
+        while (
+          frameSentAtRef.current.size >
+          SIGN_DETECTION_CONFIG.CONTINUOUS_DETECTION.MAX_FRAME_TIMESTAMPS
+        ) {
+          const oldestSeq = frameSentAtRef.current.keys().next().value;
+          if (oldestSeq === undefined) break;
+          frameSentAtRef.current.delete(oldestSeq);
+        }
         ws.send(packet);
+        frameSeqRef.current = seq;
       } catch {
+        frameSentAtRef.current.delete(seq);
         if (pendingFramesRef.current > 0) pendingFramesRef.current -= 1;
       }
       return;
@@ -1122,7 +2065,10 @@ export default function SignToTextPage() {
       fd.append("mode", "auto");
       fd.append("recording", "false");
       fd.append("capture_time", String(captureTime));
+      fd.append("max_span_s", String(timeThresholdRef.current));
+      fd.append("capture_encode_ms", String(captureEncodeMs));
 
+      const requestStartedAt = performance.now();
       const res = await axios.post<StreamResult>(
         `${API_BASE}/api/stream/frame?session_id=${sessionIdRef.current}`,
         fd,
@@ -1132,6 +2078,33 @@ export default function SignToTextPage() {
         }
       );
 
+      if (res.data.profile) {
+        recordProfileSample({
+          ...res.data.profile,
+          round_trip_ms: performance.now() - requestStartedAt,
+        });
+      }
+      const completedAt = performance.now();
+      if (lastHttpResultAtRef.current > 0) {
+        const intervalSeconds =
+          (completedAt - lastHttpResultAtRef.current) / 1000;
+        if (intervalSeconds > 0 && intervalSeconds < 2) {
+          httpResultEmaSecondsRef.current =
+            0.85 * httpResultEmaSecondsRef.current +
+            0.15 * intervalSeconds;
+          setProcessFps(
+            Math.round(1 / Math.max(httpResultEmaSecondsRef.current, 1e-4)),
+          );
+        }
+      }
+      lastHttpResultAtRef.current = completedAt;
+      setLive({
+        skeleton: res.data.skeleton ?? live.skeleton,
+        skeletonAt: res.data.skeleton ? completedAt : live.skeletonAt,
+        state: res.data.state ?? live.state,
+        raised: !!res.data.raised,
+        awaitingRelease: !!res.data.awaiting_release,
+      });
       queueLiveUi(res.data);
       handleStateAndEmotion(res.data);
       commitFromStream(res.data);
@@ -1155,27 +2128,31 @@ export default function SignToTextPage() {
       <button
         type="button"
         onClick={() => setShowNotes(true)}
-        className="flex items-center gap-1.5 rounded-l-xl px-3 py-2 text-[11px] font-medium text-text-secondary transition-colors hover:bg-white/[0.06] hover:text-text-primary"
-        title="Conversation Notes"
+        className="flex h-8 w-9 items-center justify-center rounded-l-xl text-text-secondary transition-colors hover:bg-white/[0.06] hover:text-text-primary"
+        aria-label="Conversation notes"
+        title="Conversation notes"
       >
-        <NotebookPen size={13} />
-        Notes
+        <NotebookPen size={14} />
       </button>
       <button
         type="button"
         onClick={toggleNotesRecording}
-        className={`flex items-center gap-1.5 rounded-r-xl px-3 py-2 text-[11px] font-semibold transition-colors ${notesRecording
+        className={`flex h-8 w-9 items-center justify-center rounded-r-xl transition-colors ${notesRecording
           ? "bg-status-error/10 text-status-error hover:bg-status-error/20"
           : "text-text-secondary hover:bg-white/[0.06] hover:text-text-primary"
           }`}
+        aria-label={
+          notesRecording
+            ? "Stop conversation record"
+            : "Start conversation record"
+        }
         title={
           notesRecording
             ? "Stop conversation record"
             : "Start conversation record"
         }
       >
-        {notesRecording ? <Square size={12} /> : <Circle size={12} />}
-        Record
+        {notesRecording ? <Square size={14} /> : <Circle size={14} />}
       </button>
     </div>
   );
@@ -1230,8 +2207,15 @@ export default function SignToTextPage() {
           fit={cameraSource === "phone" ? "contain" : "cover"}
         />
 
-        {/* Initial framing guide (fades out after 5s) */}
-        <CameraFramingGuide cameraActive={cameraActive} />
+        <CameraFramingGuide
+          cameraActive={cameraActive}
+          inactivityFallbackS={timeThreshold}
+          processing={streamState === "PROCESSING"}
+          startDisabled={!backendOnline}
+          onCameraToggle={() =>
+            cameraActive ? stopCamera() : void startCamera()
+          }
+        />
 
         {/* Subtle edge vignette only when camera is active */}
         {cameraActive && (
@@ -1252,88 +2236,22 @@ export default function SignToTextPage() {
               <p className="text-xs leading-relaxed text-text-secondary">
                 {cameraError}
               </p>
-              <button onClick={() => startCamera()} className={softPrimaryBtn}>
-                <Camera size={14} />
-                Allow camera access
-              </button>
             </div>
-          </div>
-        )}
-
-        {!cameraActive && !cameraError && (
-          <div className="relative z-20 flex flex-1 flex-col items-center justify-center p-6 text-center">
-            <button
-              onClick={() => startCamera()}
-              disabled={!backendOnline}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-accent-secondary px-5 py-2.5 text-xs font-semibold text-white transition hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              <Camera size={14} />
-              Start camera
-            </button>
           </div>
         )}
 
         {/* TOP-LEFT FLOATING CONTROLS & FRAMING BAR */}
         <div className="pointer-events-none relative z-30 flex flex-col items-start gap-2.5 p-3 lg:absolute lg:left-3 lg:top-3 lg:max-w-[calc(100%-21rem)] lg:p-0">
           <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl bg-[#0C0D10]/85 px-3 py-1.5 backdrop-blur-xl shadow-2xl">
-            {cameraActive ? (
-              <button onClick={stopCamera} className={softDangerBtn}>
-                <CameraOff size={13} />
-                Stop
-              </button>
-            ) : (
-              <button
-                onClick={() => startCamera()}
-                disabled={!backendOnline}
-                className={softPrimaryBtn}
-              >
-                <Camera size={13} />
-                Start
-              </button>
-            )}
-
-            {/* Camera source: PC / Phone */}
-            <div className={segCls} title="Camera source">
-              {(["pc", "phone"] as const).map((src) => (
-                <button
-                  key={src}
-                  type="button"
-                  onClick={() => startCamera(src)}
-                  className={`${segBtnCls} ${cameraSource === src ? segActiveCls : segIdleCls
-                    }`}
-                >
-                  {src === "pc" ? "PC cam" : "Phone"}
-                </button>
-              ))}
-            </div>
-
-            {/* Phone QR refresh button */}
-            {cameraSource === "phone" && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const l = await openPhoneQr();
-                  if (l) void startCamera("phone", { link: l });
-                }}
-                className={softPillBtn}
-                title="Show QR code for the phone"
-              >
-                <QrCode size={13} />
-                QR
-              </button>
-            )}
-
-            {/* Notes + Record group (small screens only) */}
-            <div className="lg:hidden">{notesRecordGroup}</div>
-
             <button
               type="button"
               onClick={() => setShowSkeleton((v) => !v)}
               aria-label={`Skeleton ${showSkeleton ? "On" : "Off"}`}
-              className={`${softPillBtn} px-2 ${showSkeleton
-                ? "border-accent-primary/30 bg-accent-primary/15 text-accent-primary"
-                : ""
-                }`}
+              className={`${softPillBtn} h-8 w-9 justify-center border border-white/[0.10] px-0 py-0 ${
+                showSkeleton
+                  ? "bg-accent-primary/15 text-accent-primary"
+                  : "bg-[#0C0D10]/85"
+              }`}
               title={`Skeleton ${showSkeleton ? "On" : "Off"}`}
             >
               <img
@@ -1343,6 +2261,50 @@ export default function SignToTextPage() {
                   }`}
               />
             </button>
+
+            {/* Camera source: PC / Phone */}
+            <div className="flex items-center divide-x divide-white/[0.08] rounded-xl border border-white/[0.10] bg-[#0C0D10]/85 shadow-2xl backdrop-blur-xl" role="group" aria-label="Camera source">
+              {(["pc", "phone"] as const).map((src) => (
+                <button
+                  key={src}
+                  type="button"
+                  onClick={() => startCamera(src)}
+                  aria-label={src === "pc" ? "PC camera" : "Phone camera"}
+                  aria-pressed={cameraSource === src}
+                  title={src === "pc" ? "PC camera" : "Phone camera"}
+                  className={`flex h-8 w-9 items-center justify-center transition-colors ${
+                    src === "pc"
+                      ? "rounded-l-xl"
+                      : cameraSource === "phone"
+                        ? ""
+                        : "rounded-r-xl"
+                  } ${
+                    cameraSource === src
+                      ? "bg-white/[0.08] text-text-primary"
+                      : "text-text-muted hover:bg-white/[0.05] hover:text-text-secondary"
+                  }`}
+                >
+                  {src === "pc" ? <Monitor size={14} /> : <Smartphone size={14} />}
+                </button>
+              ))}
+
+              {cameraSource === "phone" && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const l = await openPhoneQr();
+                    if (l) void startCamera("phone", { link: l });
+                  }}
+                  className="flex h-8 w-9 items-center justify-center rounded-r-xl text-text-secondary transition-colors hover:bg-white/[0.05] hover:text-text-primary"
+                  aria-label="Show QR code for the phone"
+                  title="Show QR code for the phone"
+                >
+                  <QrCode size={13} />
+                </button>
+              )}
+            </div>
+
+            <div>{notesRecordGroup}</div>
 
             {emotionAvailable && (
               <div className="flex items-center gap-2 rounded-lg bg-black/35 px-2.5 py-1">
@@ -1383,11 +2345,7 @@ export default function SignToTextPage() {
             )}
           </div>
 
-          {cameraActive && (
-            <div className="pointer-events-auto">
-              <FramingWarningArea cameraActive={cameraActive} />
-            </div>
-          )}
+
         </div>
 
         {/* BOTTOM-LEFT UNIFIED RECOGNITION PANEL (simple / detailed) */}
@@ -1423,7 +2381,7 @@ export default function SignToTextPage() {
                 aria-label="Auto-append"
                 title={`Auto-append ${autoDetect ? "on" : "off"}`}
                 onClick={() => setAutoDetect((v) => !v)}
-                className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition ${autoDetect
+                className={`flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[8px] font-medium transition ${autoDetect
                   ? "border-accent-primary/35 bg-accent-primary/15 text-accent-primary"
                   : "border-white/[0.08] bg-white/[0.05] text-text-muted hover:bg-white/[0.1]"
                   }`}
@@ -1435,47 +2393,80 @@ export default function SignToTextPage() {
                 Auto
               </button>
 
-              {/* Threshold pill */}
+              {/* Options pill */}
               <button
                 type="button"
-                onClick={() => setShowThreshold((v) => !v)}
-                className={`flex shrink-0 items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] transition ${showThreshold
+                onClick={() => setShowOptions((v) => !v)}
+                className={`flex shrink-0 items-center gap-0.5 rounded-full border px-2 py-0.5 text-[10px] transition ${showOptions
                   ? "border-white/20 bg-white/[0.14] text-text-primary"
                   : "border-white/[0.08] bg-white/[0.06] text-text-secondary hover:bg-white/[0.12]"
                   }`}
-                title="Confidence threshold"
+                title="Recognition options"
               >
                 <SlidersHorizontal size={10} />
-                {Math.round(confidenceThreshold * 100)}%
               </button>
             </div>
           </div>
 
-          {showThreshold && (
-            <div className={`px-3 py-2.5 ${insetCls}`}>
-              <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                <label
-                  htmlFor="confidence-threshold"
-                  className="text-text-secondary"
-                >
-                  Auto-append threshold ({contract.frames}f window)
-                </label>
-                <span className="font-mono font-semibold text-emerald-300">
-                  {Math.round(confidenceThreshold * 100)}%
-                </span>
+          {showOptions && (
+            <div className={`space-y-1 px-3 py-2.5 ${insetCls}`}>
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[8px]">
+                  <label
+                    htmlFor="confidence-threshold"
+                    className="text-text-secondary"
+                  >
+                    Auto-append confidence ({contract.frames}f window)
+                  </label>
+                  <span className="font-mono font-semibold text-emerald-300">
+                    {Math.round(confidenceThreshold * 100)}%
+                  </span>
+                </div>
+                <input
+                  id="confidence-threshold"
+                  type="range"
+                  min={0}
+                  max={0.8}
+                  step={0.05}
+                  value={confidenceThreshold}
+                  onChange={(event) =>
+                    setConfidenceThreshold(Number(event.target.value))
+                  }
+                  className="w-full accent-emerald-400"
+                />
               </div>
-              <input
-                id="confidence-threshold"
-                type="range"
-                min={0}
-                max={0.8}
-                step={0.05}
-                value={confidenceThreshold}
-                onChange={(event) =>
-                  setConfidenceThreshold(Number(event.target.value))
-                }
-                className="w-full accent-emerald-400"
-              />
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[8px]">
+                  <label
+                    htmlFor="time-threshold"
+                    title="Inactivity fallback if both-hands-down detection does not occur"
+                    className="text-text-secondary"
+                  >
+                    Sign end timeout
+                  </label>
+                  <span className="font-mono font-semibold text-sky-300">
+                    {timeThreshold.toFixed(1)}s
+                  </span>
+                </div>
+                <input
+                  id="time-threshold"
+                  type="range"
+                  min={
+                    SIGN_DETECTION_CONFIG.END.INACTIVITY_TIMEOUT_MIN_MS / 1000
+                  }
+                  max={
+                    SIGN_DETECTION_CONFIG.END.INACTIVITY_TIMEOUT_MAX_MS / 1000
+                  }
+                  step={
+                    SIGN_DETECTION_CONFIG.END.INACTIVITY_TIMEOUT_STEP_MS / 1000
+                  }
+                  value={timeThreshold}
+                  onChange={(event) =>
+                    setTimeThreshold(Number(event.target.value))
+                  }
+                  className="w-full accent-sky-400"
+                />
+              </div>
             </div>
           )}
 
@@ -1562,7 +2553,7 @@ export default function SignToTextPage() {
               ) : (
                 <p className="py-1 text-center text-[11px] font-medium text-text-secondary">
                   {cameraActive
-                    ? "Raise hands above rest line to sign"
+                    ? "Keep your face, shoulders, elbows and both hands in frame"
                     : "Camera is off"}
                 </p>
               )}
@@ -1617,6 +2608,18 @@ export default function SignToTextPage() {
             {/* Recognized signs (anchored TOP) */}
             <div className={`flex flex-col gap-2.5 p-3.5 ${floatPanelCls}`}>
               <div className="flex min-w-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLiveSpeak((v) => !v)}
+                  aria-label={`Live speak ${liveSpeak ? "On" : "Off"}`}
+                  title={`Live speak ${liveSpeak ? "on" : "off"} — speak each detected sign`}
+                  className={`shrink-0 rounded-lg p-1.5 transition-colors ${liveSpeak
+                    ? "bg-accent-primary/15 text-accent-primary"
+                    : "bg-white/[0.06] text-text-muted hover:bg-white/[0.12] hover:text-text-primary"
+                    }`}
+                >
+                  <Volume2 size={12} />
+                </button>
                 <div
                   ref={historyScrollRef}
                   className="min-w-0 flex-1 overflow-x-auto overflow-y-hidden py-0.5 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent]"
@@ -1677,118 +2680,109 @@ export default function SignToTextPage() {
             </div>
           </div>
 
-          {/* Bengali sentence (VERTICAL CENTER) */}
-          <div className={`flex flex-col p-3.5 ${floatPanelCls}`}>
-            <div
-              ref={bengaliScrollRef}
-              className="w-full min-w-0 overflow-x-auto overflow-y-hidden py-1 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent]"
-            >
-              {bengaliOutput ? (
-                <p className="w-max whitespace-nowrap font-bengali text-lg font-semibold leading-relaxed text-text-primary">
-                  {bengaliOutput}
-                </p>
-              ) : (
-                <span className="text-[11px] text-text-muted">
-                  Translated Bengali sentence appears here.
-                </span>
-              )}
-            </div>
-          </div>
-
-          {/* Voice & Speak */}
-          <div className={`flex flex-col gap-2.5 p-3.5 ${floatPanelCls}`}>
-            <div className="flex items-center justify-end">
-              <div className={`${segCls} w-full`}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTtsEngine("free");
-                    setVoiceId("1");
-                  }}
-                  className={`flex-1 ${segBtnCls} ${ttsEngine === "free" ? segActiveCls : segIdleCls
-                    }`}
+          <div className={`flex flex-col gap-3 p-3.5 ${floatPanelCls}`}>
+            {bengaliOutput.trim() && (
+              <div className="min-w-0 border-b border-white/[0.08] pb-3">
+                <div
+                  ref={bengaliScrollRef}
+                  className="min-h-9 w-full min-w-0 overflow-x-auto overflow-y-hidden rounded-lg bg-black/25 px-2.5 py-2 [scrollbar-width:thin] [scrollbar-color:rgba(255,255,255,0.2)_transparent]"
                 >
-                  Edge TTS
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (ttsEngine !== "elevenlabs") {
-                      setShowTtsPremiumModal(true);
-                    }
-                  }}
-                  className={`flex-1 ${segBtnCls} ${ttsEngine === "elevenlabs"
-                    ? "bg-amber-400/20 text-amber-300"
-                    : segIdleCls
-                    }`}
-                >
-                  ElevenLabs
-                </button>
+                  <p className="w-max whitespace-nowrap font-bengali text-lg font-semibold leading-relaxed text-text-primary">
+                    {bengaliOutput}
+                  </p>
+                </div>
               </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-1.5">
-              {(ttsEngine === "free"
-                ? [
-                  { id: "1", label: "Female · Nabanita" },
-                  { id: "2", label: "Male · Pradeep" },
-                ]
-                : [
-                  { id: "eleven_1", label: "Female · Sarah" },
-                  { id: "eleven_2", label: "Male · George" },
-                ]
-              ).map((v) => (
-                <button
-                  key={v.id}
-                  type="button"
-                  onClick={() => setVoiceId(v.id)}
-                  className={`h-8 rounded-lg text-[11px] font-medium transition-colors ${voiceId === v.id
-                    ? ttsEngine === "free"
-                      ? "bg-accent-primary/15 text-accent-primary"
-                      : "bg-amber-400/20 text-amber-300"
-                    : "bg-white/[0.06] text-text-secondary hover:bg-white/10 hover:text-text-primary"
-                    }`}
-                >
-                  {v.label}
-                </button>
-              ))}
-            </div>
-
-            {ttsEngine === "elevenlabs" && (
-              <p className="text-[10px] text-amber-300/80">
-                Emotion tags preserved: [excited], [sad], [whispers], [happy]
-              </p>
             )}
 
-            <button
-              onClick={handleStreamAndSpeak}
-              disabled={detectedHistory.length === 0 || isGenerating}
-              className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-accent-secondary text-xs font-semibold text-white transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              {isGenerating ? (
-                <>
-                  <Loader2 size={13} className="animate-spin" />
-                  Generating...
-                </>
-              ) : isPlayingAudio ? (
-                <>
-                  <Volume2 size={13} className="animate-pulse" />
-                  Speaking...
-                </>
-              ) : (
-                <>
-                  <Volume2 size={13} />
-                  Speak in Bengali
-                </>
+            <div className="flex flex-col gap-2.5">
+              <div className="flex items-center justify-end">
+                <div className={`${segCls} w-full`}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTtsEngine("free");
+                      setVoiceId("1");
+                    }}
+                    className={`flex-1 ${segBtnCls} ${ttsEngine === "free" ? segActiveCls : segIdleCls
+                      }`}
+                  >
+                    Edge TTS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (ttsEngine !== "elevenlabs") {
+                        setShowTtsPremiumModal(true);
+                      }
+                    }}
+                    className={`flex-1 ${segBtnCls} ${ttsEngine === "elevenlabs"
+                      ? "bg-amber-400/20 text-amber-300"
+                      : segIdleCls
+                      }`}
+                  >
+                    ElevenLabs
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {(ttsEngine === "free"
+                  ? [
+                    { id: "1", label: "Female · Nabanita" },
+                    { id: "2", label: "Male · Pradeep" },
+                  ]
+                  : [
+                    { id: "eleven_1", label: "Female · Sarah" },
+                    { id: "eleven_2", label: "Male · George" },
+                  ]
+                ).map((v) => (
+                  <button
+                    key={v.id}
+                    type="button"
+                    onClick={() => setVoiceId(v.id)}
+                    className={`h-8 rounded-lg text-[11px] font-medium transition-colors ${voiceId === v.id
+                      ? ttsEngine === "free"
+                        ? "bg-accent-primary/15 text-accent-primary"
+                        : "bg-amber-400/20 text-amber-300"
+                      : "bg-white/[0.06] text-text-secondary hover:bg-white/10 hover:text-text-primary"
+                      }`}
+                  >
+                    {v.label}
+                  </button>
+                ))}
+              </div>
+
+              {ttsEngine === "elevenlabs" && (
+                <p className="text-[10px] text-amber-300/80">
+                  Emotion tags preserved: [excited], [sad], [whispers], [happy]
+                </p>
               )}
-            </button>
+
+              <button
+                onClick={handleStreamAndSpeak}
+                disabled={detectedHistory.length === 0 || isGenerating}
+                className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-accent-secondary text-xs font-semibold text-white transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                {isGenerating ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    Generating...
+                  </>
+                ) : isPlayingAudio ? (
+                  <>
+                    <Volume2 size={13} className="animate-pulse" />
+                    Speaking...
+                  </>
+                ) : (
+                  <>
+                    <Volume2 size={13} />
+                    Speak in Bengali
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </aside>
-
-        {/* BOTTOM-MID: Notes + Record group (desktop) */}
-        <div className="pointer-events-auto absolute bottom-4 left-1/2 z-30 hidden -translate-x-1/2 lg:block">
-          {notesRecordGroup}
-        </div>
       </div>
 
       <ConversationNotesModal
