@@ -7,7 +7,9 @@
 **Answers documented by:** Sabir Ali Mondal  
 **Original question language:** English  
 **Interview language:** Bengali  
+**Date:** 18/11/2026
 
+![Geo Location of DS](../assets/Geo%20Location%20of%20DS.jpeg)
 ---
 
 ## 1. Language

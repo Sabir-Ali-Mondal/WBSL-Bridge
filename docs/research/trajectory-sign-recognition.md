@@ -1,4 +1,4 @@
-# 3D Trajectory-Based Sign Recognition
+# 3D Trajectory-Based Sign Recognition Concept
 
 ## 1. Concept
 

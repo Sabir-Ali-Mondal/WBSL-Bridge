@@ -1,8 +1,7 @@
 # WBSL Bridge — Unknown Sign Detection & Semantic Interpretation
 
-**Document:** `docs/unknown-signs.md`
+**Document:** `unknown-signs.md`
 **Date:** 1 September 2026
-**Parent document:** `docs/research-gap.md` (macro gaps)
 **Scope:** Method-level contribution only. Defines how the system behaves when a sign is outside the trained WBSL vocabulary.
 
 ---

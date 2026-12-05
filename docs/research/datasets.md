@@ -1,4 +1,4 @@
-# All Links
+# Dataset Collection from Internet/Open Source
 
 ## ISL datasets
 - [ISL Video Dataset (Kaggle, prasadshet)](https://www.kaggle.com/datasets/prasadshet/indian-sign-language-video-dataset?select=Sample+Videos)
