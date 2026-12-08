@@ -355,42 +355,72 @@ export default function AdminTrainingDataPage() {
         </div>
       )}
 
-      <div className="grid min-h-0 flex-1 gap-3 md:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]">
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-lg border border-[#263449] bg-[#0D1726]">
-          <div className="flex items-center justify-between border-b border-[#263449] bg-[#111E30] px-3 py-2 text-[10px] font-mono uppercase text-[#64748B]">
-            <span>Glosses</span>
-            <span className="text-[#94A3B8] font-bold">{data?.total ?? 0}</span>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain divide-y divide-[#263449]">
+      <div className="grid min-h-0 flex-1 gap-3 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[240px_minmax(0,1fr)]">
+        {/* Mobile: glosses render as stacked tiles; desktop: scroll list (unchanged) */}
+        <section className="flex flex-col overflow-hidden rounded-lg border border-[#263449] bg-[#0D1726] lg:min-h-0">
+          {/* Mobile: compact tile grid */}
+          <div className="lg:hidden">
             {isLoading ? (
               <div className="p-4 text-xs font-mono text-[#64748B]">Loading…</div>
             ) : data?.items.length ? (
-              data.items.map((item) => (
-                <button
-                  key={item.gloss}
-                  type="button"
-                  onClick={() => selectGloss(item.gloss)}
-                  className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-mono transition-colors ${
-                    currentGloss === item.gloss
-                      ? "bg-[#34D399]/10 text-[#34D399] font-semibold"
-                      : "text-[#94A3B8] hover:bg-[#111E30] hover:text-[#F1F5F9]"
-                  }`}
-                >
-                  <span className="truncate">{item.gloss}</span>
-                  <span className="shrink-0 text-[9px] text-[#64748B]">{item.clip_count}</span>
-                </button>
-              ))
+              <div className="flex flex-col gap-1.5 p-2">
+                {data.items.map((item) => (
+                  <button
+                    key={item.gloss}
+                    type="button"
+                    onClick={() => selectGloss(item.gloss)}
+                    className={`flex min-h-[44px] items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-left text-xs font-mono ${
+                      currentGloss === item.gloss
+                        ? "border-[#34D399]/30 bg-[#34D399]/10 text-[#34D399] font-semibold"
+                        : "border-[#263449] bg-[#111E30] text-[#94A3B8]"
+                    }`}>
+                    <span className="min-w-0 break-words">{item.gloss}</span>
+                    <span className="shrink-0 text-[9px] text-[#64748B]">{item.clip_count}</span>
+                  </button>
+                ))}
+              </div>
             ) : (
               <div className="p-4 text-xs font-mono leading-relaxed text-[#64748B]">
-                {search
-                  ? "No matching glosses."
-                  : "No archived training data."}
+                {search ? "No matching glosses." : "No archived training data."}
               </div>
             )}
           </div>
+
+          {/* Desktop: original scroll list */}
+          <div className="hidden lg:flex min-h-0 flex-col overflow-hidden rounded-lg border border-[#263449] bg-[#0D1726]">
+            <div className="flex items-center justify-between border-b border-[#263449] bg-[#111E30] px-3 py-2 text-[10px] font-mono uppercase text-[#64748B]">
+              <span>Glosses</span>
+              <span className="text-[#94A3B8] font-bold">{data?.total ?? 0}</span>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain divide-y divide-[#263449]">
+              {isLoading ? (
+                <div className="p-4 text-xs font-mono text-[#64748B]">Loading…</div>
+              ) : data?.items.length ? (
+                data.items.map((item) => (
+                  <button
+                    key={item.gloss}
+                    type="button"
+                    onClick={() => selectGloss(item.gloss)}
+                    className={`flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left text-xs font-mono transition-colors ${
+                      currentGloss === item.gloss
+                        ? "bg-[#34D399]/10 text-[#34D399] font-semibold"
+                        : "text-[#94A3B8] hover:bg-[#111E30] hover:text-[#F1F5F9]"
+                    }`}>
+                    <span className="truncate">{item.gloss}</span>
+                    <span className="shrink-0 text-[9px] text-[#64748B]">{item.clip_count}</span>
+                  </button>
+                ))
+              ) : (
+                <div className="p-4 text-xs font-mono leading-relaxed text-[#64748B]">
+                  {search ? "No matching glosses." : "No archived training data."}
+                </div>
+              )}
+            </div>
+          </div>
         </section>
 
-        <section className="flex min-h-0 min-w-0 flex-col rounded-lg border border-[#263449] bg-[#0D1726] p-3 sm:p-4">
+        {/* Mobile: clip detail as a stacked card */}
+        <section className="flex flex-col rounded-lg border border-[#263449] bg-[#0D1726] p-3 sm:p-4 lg:min-h-0 lg:min-w-0">
           {clip ? (
             <>
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#263449] pb-2.5">

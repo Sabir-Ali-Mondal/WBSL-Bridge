@@ -43,7 +43,15 @@ export default function RootLayout({
         <Providers>
           <div className="flex min-h-screen">
             <AppSidebar />
-            <div className="flex min-w-0 flex-1 flex-col">{children}</div>
+            <div
+              className="
+                flex min-w-0 flex-1 flex-col
+                pb-[calc(64px+env(safe-area-inset-bottom))]
+                lg:pb-0
+              "
+            >
+              {children}
+            </div>
           </div>
         </Providers>
       </body>

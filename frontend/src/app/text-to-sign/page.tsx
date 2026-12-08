@@ -1087,15 +1087,16 @@ export default function TextToSignPage() {
 
   return (
     <PageContainer
-      className={`flex h-dvh max-h-dvh w-full max-w-[1600px] flex-col overflow-y-auto px-3 py-3 sm:px-6 lg:overflow-hidden lg:px-8 lg:py-4 ${thinScrollCls}`}
+      className={`flex max-h-dvh w-full max-w-[1600px] flex-col overflow-y-auto px-3 py-3 sm:px-6 lg:h-dvh lg:overflow-hidden lg:px-8 lg:py-4 ${thinScrollCls}`}
     >
       {/* Single grid row locked to the available height on desktop */}
       <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[30%_70%] lg:grid-rows-[minmax(0,1fr)] lg:gap-5">
+        {/* Mobile: the panels stack and scroll naturally; desktop: fixed grid (unchanged) */}
         {/* LEFT PANEL: INPUT & CONTROLS.
             overflow stays visible so the VAD popover is never clipped;
             the page root clips at the viewport edge instead. */}
         <section
-          className={`${cardCls} ${leftPadCls} h-full ${
+          className={`${cardCls} ${leftPadCls} lg:h-full ${
             showVadSettings ? "relative z-20" : ""
           }`}
         >
@@ -1603,10 +1604,10 @@ export default function TextToSignPage() {
 
         {/* RIGHT PANEL: SIGN PLAYBACK — tighter padding, avatar fills the height */}
         <section
-          className={`${cardCls} ${rightPadCls} h-full min-h-[380px] overflow-hidden lg:min-h-0`}
+          className={`${cardCls} ${rightPadCls} h-[70dvh] min-h-0 overflow-hidden lg:h-full lg:min-h-0`}
         >
           {result && result.gloss_sequence.length > 0 ? (
-            <div className="relative min-h-0 flex-1">
+            <div className="relative h-[60dvh] min-h-0 lg:h-auto lg:flex-1">
               <ContinuousSignSimulation
                 glosses={result.gloss_sequence}
                 playing={playingSeq}

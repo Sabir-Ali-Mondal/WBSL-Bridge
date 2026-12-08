@@ -2193,7 +2193,7 @@ export default function SignToTextPage() {
   );
 
   return (
-    <div className="relative h-[100dvh] w-full p-2 sm:p-3">
+    <div className="relative w-full flex-col p-2 sm:p-3 lg:flex lg:h-[100dvh]">
       <div className="fixed left-1/2 top-4 z-50 flex -translate-x-1/2 flex-col items-center gap-2">
         <BackendStatus backendOnline={backendOnline} />
 
@@ -2213,7 +2213,7 @@ export default function SignToTextPage() {
 
       {/* IMMERSIVE WIDE-ANGLE CAMERA STAGE (FULL HEIGHT, EQUAL PADDING) */}
       <div
-        className={`relative flex h-full w-full flex-col overflow-hidden rounded-2xl ${cameraSource === "phone" && cameraActive
+        className={`relative flex min-h-[75dvh] w-full flex-col overflow-hidden rounded-2xl lg:h-full lg:min-h-0 ${cameraSource === "phone" && cameraActive
           ? "bg-black/90"
           : "bg-white/[0.035]"
           }`}
@@ -2276,7 +2276,7 @@ export default function SignToTextPage() {
         )}
 
         {/* TOP-LEFT FLOATING CONTROLS & FRAMING BAR */}
-        <div className="pointer-events-none relative z-30 flex flex-col items-start gap-2.5 p-3 lg:absolute lg:left-3 lg:top-3 lg:max-w-[calc(100%-21rem)] lg:p-0">
+        <div className="pointer-events-none relative z-30 flex flex-col items-start gap-2.5 p-3">
           <div className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-2xl bg-[#0C0D10]/85 px-3 py-1.5 backdrop-blur-xl shadow-2xl">
             <button
               type="button"
@@ -2385,9 +2385,9 @@ export default function SignToTextPage() {
 
         {/* BOTTOM-LEFT UNIFIED RECOGNITION PANEL (simple / detailed) */}
         <div
-          className={`relative z-30 mx-3 mb-3 flex flex-col lg:absolute lg:bottom-4 lg:left-4 lg:mx-0 lg:mb-0 ${hudView === "detailed"
-            ? "gap-3 p-3.5 lg:w-[390px]"
-            : "gap-1.5 p-2.5 lg:w-[290px]"
+          className={`relative z-30 m-3 flex flex-col ${hudView === "detailed"
+            ? "gap-3 p-3.5 lg:absolute lg:bottom-4 lg:left-4 lg:m-0 lg:mb-0 lg:w-[390px]"
+            : "gap-1.5 p-2.5 lg:absolute lg:bottom-4 lg:left-4 lg:m-0 lg:mb-0 lg:w-[290px]"
             } ${floatPanelCls}`}
         >
           {/* Header: view segs · auto-append · threshold */}
@@ -2613,7 +2613,7 @@ export default function SignToTextPage() {
         </div>
 
         {/* RIGHT-SIDE FLOATING TRANSLATION & SPEECH PANEL */}
-        <aside className="relative z-30 mx-3 mb-3 flex flex-col justify-between gap-5 bg-transparent p-1 lg:absolute lg:bottom-3 lg:right-3 lg:top-3 lg:mx-0 lg:mb-0 lg:h-[calc(100%-1.5rem)] lg:w-[295px] lg:overflow-y-auto">
+        <aside className="relative z-30 m-3 flex flex-col justify-between gap-5 bg-transparent p-1 lg:absolute lg:bottom-3 lg:right-3 lg:top-3 lg:m-0 lg:mb-0 lg:h-[calc(100%-1.5rem)] lg:w-[295px] lg:overflow-y-auto">
           <div className={`flex flex-col p-3.5 ${floatPanelCls}`}>
             <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
               <span

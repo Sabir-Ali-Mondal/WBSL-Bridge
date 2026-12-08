@@ -46,11 +46,27 @@ export default function AdminSettingsPage() {
         </div>
       )}
 
-      <div className="p-6 bg-[#0D1726] border border-[#263449] rounded-lg space-y-1 font-mono text-xs">
+      {/* Desktop: two-column key/value rows (unchanged) */}
+      <div className="hidden p-6 bg-[#0D1726] border border-[#263449] rounded-lg space-y-1 font-mono text-xs lg:block">
         {rows.map(([k, v]) => (
           <div key={k} className="flex justify-between py-2.5 border-b border-[#263449] last:border-0 hover:bg-[#111E30]/40 px-2 rounded transition-colors">
             <span className="text-[#64748B] font-semibold">{k}</span>
             <span className="text-[#F1F5F9] text-right font-medium">{v}</span>
+          </div>
+        ))}
+      </div>
+
+      {/* Mobile: each row becomes a stacked card, value wraps */}
+      <div className="flex flex-col gap-1.5 font-mono text-xs lg:hidden">
+        {rows.map(([k, v]) => (
+          <div
+            key={k}
+            className="rounded-lg border border-[#263449] bg-[#0D1726] px-3 py-2.5"
+          >
+            <div className="text-[10px] font-semibold uppercase tracking-wide text-[#64748B]">
+              {k}
+            </div>
+            <div className="mt-1 break-words text-[#F1F5F9] font-medium">{v}</div>
           </div>
         ))}
       </div>

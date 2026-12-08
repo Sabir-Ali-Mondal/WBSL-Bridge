@@ -474,7 +474,7 @@ export default function AboutPage() {
               </span>
               <span className="flex items-center gap-2 px-3 py-1.5 font-medium text-slate-300">
                 <BookOpen size={12} />
-                Academic Research · CSE · 7th Semester · 2026
+                Academic Research · CSE · 2026
               </span>
             </div>
 

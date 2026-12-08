@@ -51,13 +51,11 @@ export default function ModelSimulationPage() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-4">
-        <div className="bg-[#0D1726] border border-[#263449] rounded-lg overflow-hidden flex flex-col max-h-[560px]">
-          <div className="px-3 py-2 bg-[#111E30] border-b border-[#263449] text-[10px] font-mono uppercase text-[#64748B] flex justify-between items-center">
-            <span>Model Glosses</span>
-            <span className="text-[#94A3B8] font-bold">{signs.length}</span>
-          </div>
-          <div className="overflow-y-auto divide-y divide-[#263449] flex-1">
+      <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[280px_1fr]">
+        {/* Mobile: sign list becomes stacked tiles; desktop: scroll list (unchanged) */}
+        <div className="bg-[#0D1726] border border-[#263449] rounded-lg overflow-hidden lg:flex lg:flex-col lg:max-h-[560px]">
+          {/* Mobile: stacked tiles */}
+          <div className="flex flex-col gap-1.5 p-2 lg:hidden">
             {isLoading ? (
               <div className="p-4 text-xs font-mono text-[#64748B]">Loading active model vocabulary...</div>
             ) : isError ? (
@@ -67,12 +65,11 @@ export default function ModelSimulationPage() {
                 key={sign.label}
                 type="button"
                 onClick={() => setActive(sign.label)}
-                className={`w-full text-left px-3 py-2 text-xs font-mono transition-colors ${
+                className={`min-h-[44px] w-full rounded-lg border px-3 py-2.5 text-left text-xs font-mono ${
                   current?.label === sign.label
-                    ? "bg-[#34D399]/10 text-[#34D399] font-semibold"
-                    : "text-[#94A3B8] hover:bg-[#111E30] hover:text-[#F1F5F9]"
-                }`}
-              >
+                    ? "border-[#34D399]/30 bg-[#34D399]/10 text-[#34D399] font-semibold"
+                    : "border-[#263449] bg-[#111E30] text-[#94A3B8]"
+                }`}>
                 {sign.label}
               </button>
             ))}
@@ -81,6 +78,38 @@ export default function ModelSimulationPage() {
                 The active model has no bundled landmark sequences.
               </div>
             )}
+          </div>
+
+          {/* Desktop: original scroll list */}
+          <div className="hidden lg:flex flex-col overflow-hidden rounded-lg border border-[#263449] bg-[#0D1726] max-h-[560px]">
+            <div className="px-3 py-2 bg-[#111E30] border-b border-[#263449] text-[10px] font-mono uppercase text-[#64748B] flex justify-between items-center">
+              <span>Model Glosses</span>
+              <span className="text-[#94A3B8] font-bold">{signs.length}</span>
+            </div>
+            <div className="overflow-y-auto divide-y divide-[#263449] flex-1">
+              {isLoading ? (
+                <div className="p-4 text-xs font-mono text-[#64748B]">Loading active model vocabulary...</div>
+              ) : isError ? (
+                <div className="p-4 text-xs font-mono text-[#EF4444]">Could not load model vocabulary.</div>
+              ) : signs.map((sign) => (
+                <button
+                  key={sign.label}
+                  type="button"
+                  onClick={() => setActive(sign.label)}
+                  className={`w-full text-left px-3 py-2 text-xs font-mono transition-colors ${
+                    current?.label === sign.label
+                      ? "bg-[#34D399]/10 text-[#34D399] font-semibold"
+                      : "text-[#94A3B8] hover:bg-[#111E30] hover:text-[#F1F5F9]"
+                  }`}>
+                  {sign.label}
+                </button>
+              ))}
+              {!isLoading && !isError && signs.length === 0 && (
+                <div className="p-4 text-xs font-mono text-[#64748B]">
+                  The active model has no bundled landmark sequences.
+                </div>
+              )}
+            </div>
           </div>
         </div>
 

@@ -2,7 +2,7 @@
 
 import { Suspense, useMemo, useRef, useState, useCallback, useEffect } from "react";
 import * as THREE from "three";
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { useGLTF, Float } from "@react-three/drei";
 
 // ==========================================
@@ -16,6 +16,33 @@ function ClockBridge({ clockRef }: { clockRef: React.MutableRefObject<THREE.Cloc
   useFrame((state) => {
     clockRef.current = state.clock;
   });
+  return null;
+}
+
+// ==========================================
+// 0b. FIT-WIDTH CAMERA (mobile only)
+// Pulls the camera back when the canvas is too narrow for the wide logo.
+// Only mounted when fitWidth is true, so desktop is untouched.
+// ==========================================
+function FitWidthCamera({
+  baseZ = 5.7,
+  neededWidth = 6.2, // world units the logo needs, incl. tilt margin
+}: {
+  baseZ?: number;
+  neededWidth?: number;
+}) {
+  const { camera, size } = useThree();
+
+  useEffect(() => {
+    const cam = camera as THREE.PerspectiveCamera;
+    const aspect = size.width / Math.max(size.height, 1);
+    const visibleWidth =
+      2 * baseZ * Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * aspect;
+    cam.position.z =
+      visibleWidth < neededWidth ? (baseZ * neededWidth) / visibleWidth : baseZ;
+    cam.updateProjectionMatrix();
+  }, [camera, size, baseZ, neededWidth]);
+
   return null;
 }
 
@@ -217,8 +244,16 @@ function DynamicTouchRipples({ ripples }: { ripples: Ripple[] }) {
 
 // ==========================================
 // 4. MAIN EXPORT SHOWCASE
+// className : overrides the default box size (omit on desktop)
+// fitWidth  : pulls the camera back so the wide logo fits narrow screens
 // ==========================================
-export function LogoShowcase() {
+export function LogoShowcase({
+  className,
+  fitWidth = false,
+}: {
+  className?: string;
+  fitWidth?: boolean;
+} = {}) {
   const [bubbles, setBubbles] = useState<InteractiveBubble[]>([]);
   const [ripples, setRipples] = useState<Ripple[]>([]);
   const clockRef = useRef<THREE.Clock | null>(null);
@@ -280,11 +315,13 @@ export function LogoShowcase() {
     return () => clearInterval(interval);
   }, [triggerCluster]);
 
+  const boxSize = className ?? "h-[min(70vh,580px)] min-h-[380px]";
+
   return (
     <div
       role="img"
       aria-label="Interactive 3D WBSL Bridge Showcase"
-      className="relative flex items-center justify-center h-[min(70vh,580px)] min-h-[380px] w-full select-none cursor-pointer"
+      className={`relative flex items-center justify-center w-full select-none cursor-pointer ${boxSize}`}
     >
       {/* Ambient Radial Under-Bloom */}
       <div
@@ -300,6 +337,7 @@ export function LogoShowcase() {
         gl={{ alpha: true, antialias: true, powerPreference: "high-performance" }}
       >
         <ClockBridge clockRef={clockRef} />
+        {fitWidth && <FitWidthCamera />}
 
         <ambientLight intensity={0.7} />
         <directionalLight position={[-2.5, 4, 4]} intensity={2.2} color="#f0fdfa" />
