@@ -2801,8 +2801,8 @@ export default function SignToTextPage() {
               </div>
 
               {ttsEngine === "elevenlabs" && (
-                <p className="text-[10px] text-amber-300/80">
-                  Emotion tags preserved: [excited], [sad], [whispers], [happy]
+                <p className="text-[10px] text-center text-amber-300/80">
+                  Emotion will be added in voice
                 </p>
               )}
 
