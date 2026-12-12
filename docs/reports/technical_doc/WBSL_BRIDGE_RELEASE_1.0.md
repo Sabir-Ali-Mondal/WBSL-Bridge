@@ -6,7 +6,7 @@ West Bengal Sign Language Translation & Research System
 | Document control | |
 |---|---|
 | Release | 1.0 (first public/academic release, evaluated prototype) |
-| Document date | 08 December 2026 |
+| Document date | 12 December 2026 |
 | Live evaluation | 29 November 2026 (Section 12) |
 | Scope | backend, Sign-to-Text frontend, Text-to-Sign frontend, model training zone |
 | Status | Working end-to-end prototype; known limitations documented honestly (Section 15) |
@@ -161,9 +161,10 @@ budget-device deployment and bidirectional communication.
 +------ MODEL ARTEFACTS (versioned) ------+   +------ EXTERNAL / LOCAL AI PROVIDERS -------+
 | models/onnx_models/<id>/                |   | LLM: local server OR cloud (AI_MODE)       |
 |   sign_daily_lstm.onnx (64x98->logits)  |   | STT: HIMA local ONNX OR ElevenLabs Scribe  |
-|   sign_daily_classes.json               |   | TTS: Edge/BanglaTTS OR ElevenLabs v3       |
-|   daily_report / confusion_matrix       |   | Explicit selection; premium never          |
-|   training_data/features (DTW refs)     |   | auto-falls back to free engines            |
+|   sign_daily_classes.json               |   | TTS: BanglaTTS/local-en OR Edge (TTS_MODE) |
+|   en-to-bn-stock.json (gloss->bn)       |   |      OR ElevenLabs v3 (independent)        |
+|   daily_report / confusion_matrix       |   | Explicit selection; no silent fallback     |
+|   training_data/features (DTW refs)     |   | between local, online, and premium engines |
 |   avatar/<GLOSS>/ hands/pose/face/t.npy |   +--------------------------------------------+
 | models/emotion/vit_emotion.onnx         |
 | models/active_model.json                |
@@ -220,8 +221,9 @@ CAMERA (PC getUserMedia OR phone WebRTC track)
 |   deep DTW (band16,k5) + chamfer 0.20 -> label, confidence, margin, top3, low flag         |
 +---------------------------+--------------------------------------------------------------+
                             v
-RESULT UI -> auto-append (threshold) -> gloss history -> /api/nlg/stream (SSE,
-emotion summary) -> Bengali text -> /api/tts/generate -> audio
+RESULT UI -> auto-append (threshold) -> speech-bubble gloss chips (Bengali above English
+from model en-to-bn-stock.json) -> optional Simple Gloss Reader (/api/tts/generate is_gloss=true)
+-> /api/nlg/stream (SSE, emotion summary) -> Bengali text -> /api/tts/generate -> audio
 
 SIDE PATH (never blocks signs): every >=5 s, 480 px JPEG -> /api/stream/emotion-frame
 (rate-limited, 1 MB cap, non-blocking lock) -> ViT emotion -> summarised for NLG
@@ -319,9 +321,9 @@ WBSL Bridge
 │   ├── emotion_engine.py    Optional ViT ONNX emotion (7 classes)
 │   ├── llm_engine.py        Bengali NLG + gloss planner (OpenAI-compatible)
 │   ├── stt_engine.py        HIMA-ASR INT8 + Silero VAD; optional ElevenLabs Scribe
-│   └── tts_engine.py        Edge TTS / BanglaTTS; ElevenLabs eleven_v3 premium
+│   └── tts_engine.py        Central TTS router (TTS_MODE, en-to-bn-stock, EN/BN, ElevenLabs v3)
 ├── frontend/src/
-│   ├── app/sign-to-text/page.tsx        Live page, rule host, recognition queue, notes
+│   ├── app/sign-to-text/page.tsx        Live page, speech bubble, word search, voice panel, notes
 │   ├── app/text-to-sign/page.tsx        Translate + Learn tabs, continuous voice STT
 │   ├── app/about/page.tsx               Research framing, gaps, team, roadmap
 │   ├── workers/signToTextHolistic.worker.ts  Holistic + rescue + hold + 98 features
@@ -353,7 +355,7 @@ WBSL Bridge
 | Emotion | ViT ONNX + FaceMesh crop (optional model file) |
 | STT | HIMA-ASR ONNX INT8 + Silero VAD; optional ElevenLabs Scribe |
 | NLG | OpenAI-compatible LLM; AI_MODE offline (local) / online (cloud) |
-| TTS | Edge TTS bn-BD (Nabanita/Pradeep) + offline BanglaTTS; ElevenLabs eleven_v3 |
+| TTS | `TTS_MODE=local` (BanglaTTS Bengali + Windows `System.Speech` offline English) or `online` (Edge TTS `bn-BD` / `en-IN`); `ElevenLabs eleven_v3`; per-model `en-to-bn-stock.json` |
 | Transport | WebRTC (phone video P2P), WebSocket (binary landmarks / legacy JPEG), SSE |
 
 ---
@@ -396,10 +398,10 @@ including wrap-safe monotonic sequence and session match.
 | Emotion | `POST /api/stream/emotion-frame` (≥5 s, ≤1 MB, ≤4096 px) |
 | NLG | `/api/nlg/stream` (SSE), `/generate`, `/generate-sequence`, `/status` |
 | Text-to-Sign | `/api/text-to-sign`, `/api/text-to-sign/llm`, `/vocabulary` |
-| Avatar | `/api/simulation/frames`, `/api/coverage` |
-| STT / TTS | `/api/stt`, `/api/stt/status`; `/api/tts/generate`, `/voices`, `/audio/{file}` |
+| Avatar | `/api/simulation/frames`, `/api/coverage` (includes `stock_translation` from `en-to-bn-stock.json`) |
+| STT / TTS | `/api/stt`, `/api/stt/status`; `/api/tts/generate` (`is_gloss`, global `voice`), `/voices` (`tts_mode`), `/audio/{file}` (`no-store`) |
 | Phone | `/api/phone/link`, `/phone`, `WS /ws/signal/{room}/{role}` |
-| Admin / Ops | `/api/system/health` (publishes contract), `/api/admin/models` (+rescan/activate), `/report`, `/confusion`, `/training-data` (+per-clip classify), `/api/admin/stats` |
+| Admin / Ops | `/api/system/health` (contract + `tts_mode`), `/api/admin/models` (+rescan/activate), `/report`, `/confusion`, `/training-data` (+per-clip classify), `/api/admin/stats` |
 
 ---
 
@@ -412,7 +414,9 @@ including wrap-safe monotonic sequence and session match.
 | Landmark pipeline: shoulder-normalised 98 features, 64-frame clips | Shipped |
 | Hybrid BiLSTM ONNX + multi-view part-robust DTW, CPU inference | Shipped |
 | Optional 7-class emotion (installable model) | Shipped (optional) |
-| Sign → streamed Bengali NLG → configurable TTS | Shipped |
+| Sign → streamed Bengali NLG → centralised TTS (`TTS_MODE` + global Female/Male voice) | Shipped |
+| Simple Gloss Reader with per-model `en-to-bn-stock.json` & language-aware EN/BN TTS | Shipped |
+| Searchable Sign-to-Text speech bubble (Bengali above English chips) & voice panel | Shipped |
 | Bengali text/speech → vocabulary-verified gloss sequence, unsupported reporting | Shipped |
 | Learn Signs: search active vocabulary, avatar preview | Shipped |
 | Continuous multi-sign avatar playback with segment progress | Shipped |
@@ -483,7 +487,7 @@ auto-covers current IPs (getUserMedia requires HTTPS).
 **C11. Privacy and selectable AI.** Landmark-only recognition (one POST per
 sign); emotion is the only image path (≥5 s, 480 px, ≤1 MB, non-blocking 202);
 LLM/STT/TTS independently local or cloud; premium consent modals; never silent
-fallback.
+fallback (including zero Edge↔BanglaTTS or browser `speechSynthesis` fallback).
 
 **C12. Robust Bengali speech input.** Client-side 16 kHz PCM16 WAV slices;
 Silero VAD; HIMA encoder run once, shared by language head and decoder; one
@@ -506,6 +510,19 @@ rendering; WebGL fallback; avatar reuses the extraction cache.
 the exact crashing video; content-keyed atomic caches; numeric versioned runs
 with full JSON reports; staging → verify → atomic deploy; registry validation,
 persisted active model, hot activation with rollback; admin introspection.
+
+**C16. Environment-controlled TTS & per-model gloss reading.** Standard TTS
+routes strictly via `TTS_MODE` (`local` default vs `online`) with no fallback,
+while `ElevenLabs eleven_v3` remains independent. Each model bundle stores its
+own `en-to-bn-stock.json` (61/61 glosses for `onnx_models/5`), cached in memory
+by `(path, mtime_ns)` so live edits or model swaps apply immediately without
+affecting recognition. Exact normalised matches speak Bengali; missing/empty
+entries retain the original English gloss and route to English pronunciation
+(`System.Speech` offline in `local` mode, `en-IN` voices in `online` mode) with
+all-caps glosses lowercased to prevent letter-by-letter spelling. A single
+centralised `Female`/`Male` selector controls every engine, and the Sign-to-Text
+sidebar pairs a speech-bubble chip display (Bengali over English, searchable
+word picker) with a collapsible voice panel.
 
 ---
 
@@ -586,7 +603,7 @@ py model_training_zone/avatar_extract.py
 
 Runtime knobs: `WBSL_EMOTION_INTERVAL_SECONDS`, `WBSL_EMOTION_ON_SPAN_END`,
 `EXTRACT_WORKERS`, `WBSL_DTW_FEATURES_DIR`, `WBSL_DTW_PART_MAP`, `WBSL_DTW_TUNED`,
-`AI_MODE` + provider URLs/keys, `ELEVENLABS_API_KEY`.
+`AI_MODE` + provider URLs/keys, `TTS_MODE` (`local` default / `online`), `ELEVENLABS_API_KEY`.
 
 Phone pairing: same Wi-Fi/hotspot; scan QR; accept the self-signed certificate on
 both devices; tap Start camera on the phone within the 120 s desktop wait.
@@ -607,7 +624,8 @@ both devices; tap Start camera on the phone within the 120 s desktop wait.
 | ONNX verification fails | Nothing deployed; staging preserved |
 | Worker native crash (extract) | Requeue; repeat offender isolated and reported |
 | Emotion busy / rate-limited | 202; retried later; signs unaffected |
-| Premium STT/TTS failure | Explicit error; never silent fallback |
+| TTS / Premium STT failure | Explicit `config_error` / `tts_unavailable` / error; never silent fallback across engines or browser `speechSynthesis` |
+| Missing/empty `en-to-bn-stock.json` | Graceful empty stock; original English gloss spoken via English TTS without error |
 | WebGL unavailable | Avatar unavailable state; rest of page functional |
 
 ---

@@ -20,9 +20,10 @@ import {
   Volume2,
   Trash2,
   Loader2,
-  Delete,
+  ArrowLeft,
   Plus,
   ChevronDown,
+  ChevronUp,
   ShieldAlert,
   SlidersHorizontal,
   NotebookPen,
@@ -222,6 +223,11 @@ interface StreamResult {
 interface CatalogSign {
   label: string;
   bengali_meaning?: string;
+  stock_translation?: string | null;
+}
+
+function normalizeGlossKey(gloss: string): string {
+  return gloss.trim().replace(/[\s_-]+/g, "_").toUpperCase();
 }
 
 const floatPanelCls =
@@ -411,6 +417,9 @@ export default function SignToTextPage() {
 
   const [liveSpeak, setLiveSpeak] = useState(true);
   const liveSpeakRef = useRef(true);
+  const liveAudioRef = useRef<HTMLAudioElement | null>(null);
+  const liveSpeakSeqRef = useRef(0);
+  const mainAudioRef = useRef<HTMLAudioElement | null>(null);
   const [autoDetect, setAutoDetect] = useState(true);
   const autoDetectRef = useRef(autoDetect);
   const [streamState, setStreamState] = useState("IDLE");
@@ -418,7 +427,12 @@ export default function SignToTextPage() {
     null
   );
   const [catalog, setCatalog] = useState<CatalogSign[]>([]);
-  const [pickSign, setPickSign] = useState("");
+  const [stockTranslations, setStockTranslations] = useState<Record<string, string>>({});
+  const [wordSearchOpen, setWordSearchOpen] = useState(false);
+  const [wordQuery, setWordQuery] = useState("");
+  const [wordHighlightIdx, setWordHighlightIdx] = useState(0);
+  const wordPickerRef = useRef<HTMLDivElement | null>(null);
+  const wordInputRef = useRef<HTMLInputElement | null>(null);
   const [emotion, setEmotion] = useState<EmotionResult | null>(null);
   const [emotionAvailable, setEmotionAvailable] = useState(true);
   const [emotionCounts, setEmotionCounts] = useState<Record<string, number>>(
@@ -444,8 +458,11 @@ export default function SignToTextPage() {
   const hasBengaliOutput = Boolean(bengaliOutput.trim());
   const [isGenerating, setIsGenerating] = useState(false);
   const [isPlayingAudio, setIsPlayingAudio] = useState(false);
-  const [voiceId, setVoiceId] = useState<string>("1");
+  const [voiceGender, setVoiceGender] = useState<"female" | "male">("female");
+  const voiceGenderRef = useRef<"female" | "male">(voiceGender);
+  const [standardTtsLabel, setStandardTtsLabel] = useState<string>("BanglaTTS");
   const [ttsEngine, setTtsEngine] = useState<"free" | "elevenlabs">("free");
+  const [ttsSettingsOpen, setTtsSettingsOpen] = useState(false);
   const [showTtsPremiumModal, setShowTtsPremiumModal] = useState(false);
   const [contract, setContract] = useState<{
     frames: number;
@@ -498,9 +515,31 @@ export default function SignToTextPage() {
     autoDetectRef.current = autoDetect;
   }, [autoDetect]);
   useEffect(() => {
+    voiceGenderRef.current = voiceGender;
+  }, [voiceGender]);
+  useEffect(() => {
     liveSpeakRef.current = liveSpeak;
-    if (!liveSpeak && typeof window !== "undefined") window.speechSynthesis?.cancel();
+    if (!liveSpeak) {
+      liveSpeakSeqRef.current += 1;
+      if (liveAudioRef.current) {
+        liveAudioRef.current.pause();
+        liveAudioRef.current.currentTime = 0;
+        liveAudioRef.current = null;
+      }
+    }
   }, [liveSpeak]);
+  useEffect(() => {
+    return () => {
+      if (liveAudioRef.current) {
+        liveAudioRef.current.pause();
+        liveAudioRef.current = null;
+      }
+      if (mainAudioRef.current) {
+        mainAudioRef.current.pause();
+        mainAudioRef.current = null;
+      }
+    };
+  }, []);
   useEffect(() => {
     confidenceThresholdRef.current = confidenceThreshold;
   }, [confidenceThreshold]);
@@ -579,6 +618,13 @@ export default function SignToTextPage() {
         if (res.data.contract) {
           setContract(res.data.contract);
         }
+        if (res.data.tts_mode === "online") {
+          setStandardTtsLabel("Edge TTS");
+        } else if (res.data.tts_mode === "local") {
+          setStandardTtsLabel("BanglaTTS");
+        } else if (res.data.tts_mode_error) {
+          setStandardTtsLabel("TTS Config Error");
+        }
       })
       .catch(() => {
         if (!cancelled) {
@@ -588,14 +634,45 @@ export default function SignToTextPage() {
       });
 
     axios
+      .get(`${API_BASE}/api/tts/voices`)
+      .then((res) => {
+        if (cancelled) return;
+        if (res.data.tts_mode === "online") {
+          setStandardTtsLabel("Edge TTS");
+        } else if (res.data.tts_mode === "local") {
+          setStandardTtsLabel("BanglaTTS");
+        } else if (res.data.tts_mode_error) {
+          setStandardTtsLabel("TTS Config Error");
+        }
+      })
+      .catch(() => { });
+
+    axios
       .get(`${API_BASE}/api/coverage`)
       .then((res) => {
         if (cancelled) return;
-        const items: CatalogSign[] = res.data.items ?? [];
+        const rawItems: Array<{
+          label: string;
+          bengali?: string;
+          stock_translation?: string | null;
+        }> = res.data.items ?? [];
+        const stockMap: Record<string, string> = {};
+        const items: CatalogSign[] = rawItems.map((item) => {
+          const stock =
+            typeof item.stock_translation === "string" && item.stock_translation.trim()
+              ? item.stock_translation.trim()
+              : null;
+          if (stock) {
+            stockMap[normalizeGlossKey(item.label)] = stock;
+          }
+          return {
+            label: item.label,
+            stock_translation: stock,
+            bengali_meaning: stock ?? undefined,
+          };
+        });
+        setStockTranslations(stockMap);
         setCatalog(items);
-        if (items.length) {
-          setPickSign(items[0].label);
-        }
       })
       .catch(() => { });
 
@@ -1674,42 +1751,101 @@ export default function SignToTextPage() {
         error?: string;
       }>(`${API_BASE}/api/tts/generate`, {
         text,
-        voice: voiceId,
+        voice: voiceGenderRef.current,
         engine: ttsEngine,
       });
 
       if (res.data.status === "success" && res.data.audio_url) {
-        const audio = new Audio(`${API_BASE}${res.data.audio_url}`);
+        if (mainAudioRef.current) {
+          mainAudioRef.current.pause();
+          mainAudioRef.current = null;
+        }
+        const audio = new Audio(`${API_BASE}${res.data.audio_url}?t=${Date.now()}`);
+        mainAudioRef.current = audio;
         audio.onended = () => setIsPlayingAudio(false);
-        audio.onerror = () => setIsPlayingAudio(false);
+        audio.onerror = () => {
+          setIsPlayingAudio(false);
+          toast.error("Failed to play generated TTS audio.");
+        };
         await audio.play();
         return;
-      } else if (ttsEngine === "elevenlabs") {
-        toast.error(
-          res.data.error || "ElevenLabs TTS failed to generate audio."
+      }
+
+      const prefix = ttsEngine === "elevenlabs" ? "ElevenLabs TTS" : "TTS";
+      toast.error(res.data.error || `${prefix} failed to generate audio.`);
+      setIsPlayingAudio(false);
+    } catch (err: unknown) {
+      const prefix = ttsEngine === "elevenlabs" ? "ElevenLabs TTS Error" : "TTS Error";
+      const errorMsg = axios.isAxiosError(err)
+        ? err.response?.data?.detail || err.message
+        : "TTS request failed";
+      toast.error(`${prefix}: ${errorMsg}`);
+      setIsPlayingAudio(false);
+    }
+  };
+
+  const speakSimpleGloss = async (gloss: string) => {
+    const cleanGloss = gloss.trim();
+    if (!cleanGloss || !liveSpeakRef.current) return;
+
+    const seq = ++liveSpeakSeqRef.current;
+
+    try {
+      const res = await axios.post<{
+        audio_url: string | null;
+        engine: string;
+        status: string;
+        error?: string;
+        translated?: boolean;
+        resolved_text?: string;
+      }>(`${API_BASE}/api/tts/generate`, {
+        text: cleanGloss,
+        voice: voiceGenderRef.current,
+        engine: "free",
+        is_gloss: true,
+      });
+
+      const glossKey = normalizeGlossKey(cleanGloss);
+      if (res.data.translated && res.data.resolved_text) {
+        const bnText = res.data.resolved_text;
+        setStockTranslations((prev) =>
+          prev[glossKey] === bnText ? prev : { ...prev, [glossKey]: bnText }
         );
-        setIsPlayingAudio(false);
-        return;
+      } else if (res.data.translated === false) {
+        setStockTranslations((prev) => {
+          if (!(glossKey in prev)) return prev;
+          const next = { ...prev };
+          delete next[glossKey];
+          return next;
+        });
+      }
+
+      if (!liveSpeakRef.current || seq !== liveSpeakSeqRef.current) return;
+
+      if (res.data.status === "success" && res.data.audio_url) {
+        if (liveAudioRef.current) {
+          liveAudioRef.current.pause();
+          liveAudioRef.current = null;
+        }
+        const audio = new Audio(`${API_BASE}${res.data.audio_url}?t=${Date.now()}`);
+        liveAudioRef.current = audio;
+        audio.onended = () => {
+          if (liveAudioRef.current === audio) liveAudioRef.current = null;
+        };
+        audio.onerror = () => {
+          if (liveAudioRef.current === audio) liveAudioRef.current = null;
+          toast.error("Failed to play gloss audio.");
+        };
+        await audio.play();
+      } else {
+        toast.error(res.data.error || "Gloss TTS failed to generate audio.");
       }
     } catch (err: unknown) {
-      if (ttsEngine === "elevenlabs") {
-        const errorMsg = axios.isAxiosError(err)
-          ? err.response?.data?.detail || err.message
-          : "ElevenLabs TTS request failed";
-        toast.error(`ElevenLabs TTS Error: ${errorMsg}`);
-        setIsPlayingAudio(false);
-        return;
-      }
-    }
-
-    if (ttsEngine === "free" && "speechSynthesis" in window) {
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = "bn-IN";
-      u.onend = () => setIsPlayingAudio(false);
-      u.onerror = () => setIsPlayingAudio(false);
-      window.speechSynthesis.speak(u);
-    } else {
-      setIsPlayingAudio(false);
+      if (!liveSpeakRef.current || seq !== liveSpeakSeqRef.current) return;
+      const errorMsg = axios.isAxiosError(err)
+        ? err.response?.data?.detail || err.message
+        : "Gloss TTS request failed";
+      toast.error(`Gloss TTS Error: ${errorMsg}`);
     }
   };
 
@@ -1718,11 +1854,8 @@ export default function SignToTextPage() {
       resetEmotionCollection();
       emotionCollectionActiveRef.current = true;
     }
-    if (liveSpeakRef.current && typeof window !== "undefined" && "speechSynthesis" in window) {
-      const u = new SpeechSynthesisUtterance(normalizeGlossSpeech(gloss));
-      u.lang = "bn-IN";
-      u.rate = 1.1;
-      window.speechSynthesis.speak(u);
+    if (liveSpeakRef.current) {
+      void speakSimpleGloss(gloss);
     }
     setDetectedHistory((prev) => [...prev, { gloss }]);
   };
@@ -1735,10 +1868,62 @@ export default function SignToTextPage() {
     setBengaliOutput("");
   };
 
-  const handleAddPick = () => {
-    if (!pickSign) return;
-    appendGloss(pickSign);
+  useEffect(() => {
+    if (!wordSearchOpen) return;
+    const focusId = requestAnimationFrame(() => wordInputRef.current?.focus());
+    const handleOutside = (event: MouseEvent) => {
+      if (
+        wordPickerRef.current &&
+        !wordPickerRef.current.contains(event.target as Node)
+      ) {
+        setWordSearchOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => {
+      cancelAnimationFrame(focusId);
+      document.removeEventListener("mousedown", handleOutside);
+    };
+  }, [wordSearchOpen]);
+
+  const filteredWordCatalog = React.useMemo(() => {
+    const q = wordQuery.trim().toLowerCase();
+    if (!q) return catalog;
+    const matches = catalog.filter((item) => {
+      const en = formatGlossLabel(item.label).toLowerCase();
+      const raw = item.label.toLowerCase();
+      const bn = (
+        stockTranslations[normalizeGlossKey(item.label)] ??
+        item.stock_translation ??
+        ""
+      ).toLowerCase();
+      return en.includes(q) || raw.includes(q) || bn.includes(q);
+    });
+    return matches.sort((a, b) => {
+      const aEn = formatGlossLabel(a.label).toLowerCase();
+      const bEn = formatGlossLabel(b.label).toLowerCase();
+      const aBn = (
+        stockTranslations[normalizeGlossKey(a.label)] ??
+        a.stock_translation ??
+        ""
+      ).toLowerCase();
+      const bBn = (
+        stockTranslations[normalizeGlossKey(b.label)] ??
+        b.stock_translation ??
+        ""
+      ).toLowerCase();
+      const aPrefix = aEn.startsWith(q) || aBn.startsWith(q) ? 0 : 1;
+      const bPrefix = bEn.startsWith(q) || bBn.startsWith(q) ? 0 : 1;
+      return aPrefix - bPrefix;
+    });
+  }, [catalog, wordQuery, stockTranslations]);
+
+  const handleSelectWord = (label: string) => {
+    appendGloss(label);
     setBengaliOutput("");
+    setWordSearchOpen(false);
+    setWordQuery("");
+    setWordHighlightIdx(0);
   };
 
   const handleClear = () => {
@@ -2614,121 +2799,195 @@ export default function SignToTextPage() {
 
         {/* RIGHT-SIDE FLOATING TRANSLATION & SPEECH PANEL */}
         <aside className="relative z-30 m-3 flex flex-col justify-between gap-5 bg-transparent p-1 lg:absolute lg:bottom-3 lg:right-3 lg:top-3 lg:m-0 lg:mb-0 lg:h-[calc(100%-1.5rem)] lg:w-[295px] lg:overflow-y-auto">
-          <div className={`flex flex-col p-3.5 ${floatPanelCls}`}>
-            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+          <div className={`relative z-40 flex flex-col gap-3 p-3.5 ${floatPanelCls}`}>
+            {/* Speech bubble */}
+            <div className="relative">
+              <div
+                ref={historyScrollRef}
+                role="region"
+                aria-label="Recognized signs"
+                className="min-h-[54px] min-w-0 touch-pan-x overscroll-x-contain overflow-x-auto overflow-y-hidden rounded-2xl border border-white/[0.1] bg-black/25 px-2.5 py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              >
+                {detectedHistory.length === 0 ? (
+                  <div className="flex min-h-[36px] items-center px-1">
+                    <span className="whitespace-nowrap text-[11px] text-text-muted">
+                      Signs appear here as you sign.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="flex w-max items-stretch gap-2">
+                    {detectedHistory.map((s, idx) => {
+                      const stockBn = stockTranslations[normalizeGlossKey(s.gloss)];
+                      const isNewest = idx === detectedHistory.length - 1;
+                      return (
+                        <span
+                          key={idx}
+                          className={`inline-flex shrink-0 flex-col items-start justify-center whitespace-nowrap rounded-xl border px-3 py-1.5 leading-tight transition-colors ${
+                            isNewest
+                              ? "border-accent-secondary/75 bg-accent-secondary/15"
+                              : "border-white/[0.07] bg-white/[0.06]"
+                          }`}
+                        >
+                          {stockBn ? (
+                            <>
+                              <span className="font-bengali text-[13px] font-semibold text-text-primary">
+                                {stockBn}
+                              </span>
+                              <span className="mt-0.5 text-[10px] font-normal text-text-secondary">
+                                {formatGlossLabel(s.gloss)}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="text-xs font-medium text-text-primary">
+                              {formatGlossLabel(s.gloss)}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+              {/* Speech bubble pointer toward the mood face */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-[5px] left-4 h-2.5 w-2.5 rotate-45 border-b border-r border-white/[0.1] bg-[#090a0d]"
+              />
+            </div>
+
+            {/* Controls below bubble: mood face, Add a word, undo, clear */}
+            <div className="flex min-w-0 items-center gap-1.5 pt-0.5">
               <span
                 title={`Detected emotion: ${panelEmotion}`}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-semibold capitalize tracking-wide shadow-sm ${EMOTION_BADGE_CLASSES[
-                  panelEmotion.toLowerCase()
-                ] ?? EMOTION_BADGE_CLASSES.neutral
-                  }`}
+                aria-label={`Detected emotion: ${panelEmotion}`}
+                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-base shadow-sm ${
+                  EMOTION_BADGE_CLASSES[panelEmotion.toLowerCase()] ??
+                  EMOTION_BADGE_CLASSES.neutral
+                }`}
               >
                 <span aria-hidden="true">
                   {EMOTION_FACE_EMOJIS[panelEmotion.toLowerCase()] ?? "😐"}
                 </span>
-                {panelEmotion}
               </span>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <button
-                  onClick={handleBackspace}
-                  disabled={detectedHistory.length === 0}
-                  className="inline-flex items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-text-secondary transition-colors hover:bg-white/10 hover:text-text-primary disabled:opacity-35"
-                  title="Remove last detected sign"
-                >
-                  <Delete size={11} />
-                  Back
-                </button>
-                <button
-                  onClick={handleClear}
-                  disabled={detectedHistory.length === 0 && !bengaliOutput}
-                  className="inline-flex items-center gap-1 rounded-lg bg-white/[0.06] px-2.5 py-1.5 text-[11px] text-text-secondary transition-colors hover:bg-white/10 hover:text-text-primary disabled:opacity-35"
-                  title="Clear all recognized signs and output"
-                >
-                  <Trash2 size={11} />
-                  Clear
-                </button>
+
+              <div ref={wordPickerRef} className="relative min-w-0 flex-1">
+                {wordSearchOpen ? (
+                  <input
+                    ref={wordInputRef}
+                    type="text"
+                    value={wordQuery}
+                    onChange={(e) => {
+                      setWordQuery(e.target.value);
+                      setWordHighlightIdx(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        setWordSearchOpen(false);
+                      } else if (e.key === "ArrowDown") {
+                        e.preventDefault();
+                        setWordHighlightIdx((i) =>
+                          Math.min(i + 1, Math.max(0, filteredWordCatalog.length - 1))
+                        );
+                      } else if (e.key === "ArrowUp") {
+                        e.preventDefault();
+                        setWordHighlightIdx((i) => Math.max(0, i - 1));
+                      } else if (e.key === "Enter") {
+                        e.preventDefault();
+                        const chosen =
+                          filteredWordCatalog[wordHighlightIdx] ??
+                          filteredWordCatalog[0];
+                        if (chosen) handleSelectWord(chosen.label);
+                      }
+                    }}
+                    placeholder="Search word..."
+                    aria-label="Search sign word to add"
+                    className="h-8 w-full rounded-full border border-accent-secondary/75 bg-black/45 px-3 text-[11px] text-text-primary placeholder:text-text-muted focus:outline-none"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWordQuery("");
+                      setWordHighlightIdx(0);
+                      setWordSearchOpen(true);
+                    }}
+                    disabled={catalog.length === 0}
+                    className="inline-flex h-8 w-full items-center gap-1.5 rounded-full border border-white/[0.08] bg-white/[0.05] px-3 text-[11px] font-medium text-text-secondary transition-colors hover:bg-white/[0.09] hover:text-text-primary disabled:opacity-40"
+                  >
+                    <Plus size={12} className="shrink-0 text-text-muted" />
+                    <span className="truncate">Add a word</span>
+                  </button>
+                )}
+
+                {wordSearchOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Matching signs"
+                    className="absolute left-0 right-0 top-full z-50 mt-2 max-h-52 overflow-y-auto rounded-xl border border-white/[0.1] bg-[#12151f] p-1 shadow-2xl"
+                  >
+                    {filteredWordCatalog.length === 0 ? (
+                      <div className="px-2.5 py-2 text-[11px] text-text-muted">
+                        No matching words
+                      </div>
+                    ) : (
+                      filteredWordCatalog.map((c, idx) => {
+                        const bn =
+                          stockTranslations[normalizeGlossKey(c.label)] ??
+                          c.stock_translation;
+                        const active = idx === wordHighlightIdx;
+                        return (
+                          <button
+                            key={c.label}
+                            type="button"
+                            role="option"
+                            aria-selected={active}
+                            onMouseDown={(e) => e.preventDefault()}
+                            onMouseEnter={() => setWordHighlightIdx(idx)}
+                            onClick={() => handleSelectWord(c.label)}
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors ${
+                              active
+                                ? "bg-accent-secondary/20 text-text-primary"
+                                : "text-text-secondary hover:bg-white/[0.06] hover:text-text-primary"
+                            }`}
+                          >
+                            <span className="truncate font-bengali text-[12px] font-medium text-text-primary">
+                              {bn || formatGlossLabel(c.label)}
+                            </span>
+                            <span className="shrink-0 text-[11px] text-text-muted">
+                              {formatGlossLabel(c.label)}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
               </div>
-            </div>
 
-            <div
-              ref={historyScrollRef}
-              role="region"
-              aria-label="Recognized signs"
-              className="min-w-0 touch-pan-x overscroll-x-contain overflow-x-auto overflow-y-hidden border-b border-white/[0.08] py-3 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            >
-              {detectedHistory.length === 0 ? (
-                <span className="whitespace-nowrap text-[11px] text-text-muted">
-                  Signs appear here as you sign.
-                </span>
-              ) : (
-                <div className="flex w-max items-center gap-1.5">
-                  {detectedHistory.map((s, idx) => (
-                    <span
-                      key={idx}
-                      className="shrink-0 whitespace-nowrap rounded-lg bg-white/[0.08] px-2.5 py-1 text-[11px] font-medium text-text-primary"
-                    >
-                      {formatGlossLabel(s.gloss)}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            <div className="flex min-w-0 items-center gap-2 pt-3">
               <button
                 type="button"
-                onClick={() => setLiveSpeak((v) => !v)}
-                aria-label={`Live speak ${liveSpeak ? "On" : "Off"}`}
-                aria-pressed={liveSpeak}
-                title={`Live speak ${liveSpeak ? "on" : "off"} — speak each detected sign`}
-                className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${liveSpeak
-                  ? "bg-accent-primary/15 text-accent-primary"
-                  : "bg-white/[0.06] text-text-muted hover:bg-white/[0.12] hover:text-text-primary"
-                  }`}
+                onClick={handleBackspace}
+                disabled={detectedHistory.length === 0}
+                aria-label="Undo last sign"
+                title="Undo last sign"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.05] text-text-secondary transition-colors hover:bg-white/10 hover:text-text-primary disabled:opacity-35"
               >
-                <Volume2 size={14} />
+                <ArrowLeft size={13} />
               </button>
-
-              <div className="relative min-w-0 max-w-[160px] flex-1">
-                <select
-                  value={pickSign}
-                  onChange={(e) => setPickSign(e.target.value)}
-                  aria-label="Choose sign to insert"
-                  className="h-8 w-full appearance-none truncate rounded-lg border border-white/[0.08] bg-white/[0.06] pl-2.5 pr-7 text-[10px] text-text-secondary [color-scheme:dark] transition-colors hover:bg-white/[0.1] focus:border-white/20 focus:outline-none"
-                >
-                  <option value="" disabled className="bg-[#0C0D10] text-slate-100">
-                    Choose sign...
-                  </option>
-                  {catalog.map((c) => (
-                    <option
-                      key={c.label}
-                      value={c.label}
-                      className="bg-[#0C0D10] text-slate-100"
-                    >
-                      {c.label}{" "}
-                      {c.bengali_meaning ? `— ${c.bengali_meaning}` : ""}
-                    </option>
-                  ))}
-                </select>
-                <ChevronDown
-                  size={12}
-                  aria-hidden="true"
-                  className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-text-muted"
-                />
-              </div>
-
               <button
-                onClick={handleAddPick}
-                disabled={!pickSign}
-                className="ml-auto inline-flex h-8 shrink-0 items-center gap-1 rounded-lg bg-white/[0.08] px-2.5 text-[11px] font-medium text-text-primary transition-colors hover:bg-white/[0.14] disabled:opacity-40"
+                type="button"
+                onClick={handleClear}
+                disabled={detectedHistory.length === 0 && !bengaliOutput}
+                aria-label="Clear all signs"
+                title="Clear all recognized signs and output"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-white/[0.08] bg-white/[0.05] text-text-secondary transition-colors hover:bg-white/10 hover:text-text-primary disabled:opacity-35"
               >
-                <Plus size={12} />
-                Add Word
+                <Trash2 size={13} />
               </button>
             </div>
           </div>
 
-          <div className={`flex flex-col gap-3 p-3.5 ${floatPanelCls}`}>
+          <div className={`relative z-30 flex flex-col gap-3 p-3.5 ${floatPanelCls}`}>
             {hasBengaliOutput && (
               <div className="min-w-0 border-b border-white/[0.08] pb-3">
                 <div
@@ -2743,91 +3002,123 @@ export default function SignToTextPage() {
             )}
 
             <div className="flex flex-col gap-2.5">
-              <div className="flex items-center justify-end">
-                <div className={`${segCls} w-full`}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTtsEngine("free");
-                      setVoiceId("1");
-                    }}
-                    className={`flex-1 ${segBtnCls} ${ttsEngine === "free" ? segActiveCls : segIdleCls
+              {ttsSettingsOpen && (
+                <div className="flex flex-col gap-2.5">
+                  <div className="flex items-stretch gap-2">
+                    <fieldset className="min-w-0 flex-1 rounded-xl border border-white/[0.1] p-1.5 pt-1">
+                      <legend className="mx-auto px-1.5 text-[10px] font-medium text-text-muted">
+                        Global voice · applies to all TTS
+                      </legend>
+                      <div className={`${segCls} w-full`}>
+                        <button
+                          type="button"
+                          onClick={() => setVoiceGender("female")}
+                          aria-pressed={voiceGender === "female"}
+                          className={`flex-1 ${segBtnCls} ${voiceGender === "female" ? segActiveCls : segIdleCls
+                            }`}
+                        >
+                          Female
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVoiceGender("male")}
+                          aria-pressed={voiceGender === "male"}
+                          className={`flex-1 ${segBtnCls} ${voiceGender === "male" ? segActiveCls : segIdleCls
+                            }`}
+                        >
+                          Male
+                        </button>
+                      </div>
+                    </fieldset>
+
+                    <button
+                      type="button"
+                      onClick={() => setLiveSpeak((v) => !v)}
+                      aria-label={`Gloss reader ${liveSpeak ? "On" : "Off"}`}
+                      aria-pressed={liveSpeak}
+                      title={`Gloss reader ${liveSpeak ? "on" : "off"} — speak each detected sign`}
+                      className={`mt-1.5 inline-flex w-10 shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                        liveSpeak
+                          ? "border-white/[0.16] bg-white/[0.09] text-text-primary hover:bg-white/[0.14]"
+                          : "border-white/[0.08] bg-white/[0.03] text-text-muted hover:bg-white/[0.08] hover:text-text-secondary"
                       }`}
-                  >
-                    Edge TTS
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (ttsEngine !== "elevenlabs") {
-                        setShowTtsPremiumModal(true);
-                      }
-                    }}
-                    className={`flex-1 ${segBtnCls} ${ttsEngine === "elevenlabs"
-                      ? "bg-amber-400/20 text-amber-300"
-                      : segIdleCls
-                      }`}
-                  >
-                    ElevenLabs
-                  </button>
+                    >
+                      <Volume2 size={15} />
+                    </button>
+                  </div>
+
+                  <div className={`${segCls} w-full`}>
+                    <button
+                      type="button"
+                      onClick={() => setTtsEngine("free")}
+                      className={`flex-1 ${segBtnCls} ${ttsEngine === "free" ? segActiveCls : segIdleCls
+                        }`}
+                    >
+                      {standardTtsLabel}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (ttsEngine !== "elevenlabs") {
+                          setShowTtsPremiumModal(true);
+                        }
+                      }}
+                      className={`flex-1 ${segBtnCls} ${ttsEngine === "elevenlabs"
+                        ? "bg-amber-400/20 text-amber-300"
+                        : segIdleCls
+                        }`}
+                    >
+                      ElevenLabs
+                    </button>
+                  </div>
+
+                  {ttsEngine === "elevenlabs" && (
+                    <p className="text-center text-[10px] text-amber-300/80">
+                      Emotion will be added in voice
+                    </p>
+                  )}
                 </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                {(ttsEngine === "free"
-                  ? [
-                    { id: "1", label: "Female · Nabanita" },
-                    { id: "2", label: "Male · Pradeep" },
-                  ]
-                  : [
-                    { id: "eleven_1", label: "Female · Sarah" },
-                    { id: "eleven_2", label: "Male · George" },
-                  ]
-                ).map((v) => (
-                  <button
-                    key={v.id}
-                    type="button"
-                    onClick={() => setVoiceId(v.id)}
-                    className={`h-8 rounded-lg text-[11px] font-medium transition-colors ${voiceId === v.id
-                      ? ttsEngine === "free"
-                        ? "bg-accent-primary/15 text-accent-primary"
-                        : "bg-amber-400/20 text-amber-300"
-                      : "bg-white/[0.06] text-text-secondary hover:bg-white/10 hover:text-text-primary"
-                      }`}
-                  >
-                    {v.label}
-                  </button>
-                ))}
-              </div>
-
-              {ttsEngine === "elevenlabs" && (
-                <p className="text-[10px] text-center text-amber-300/80">
-                  Emotion will be added in voice
-                </p>
               )}
 
-              <button
-                onClick={handleStreamAndSpeak}
-                disabled={detectedHistory.length === 0 || isGenerating}
-                className="flex h-9 w-full items-center justify-center gap-2 rounded-xl bg-accent-secondary text-xs font-semibold text-white transition hover:brightness-110 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                {isGenerating ? (
-                  <>
-                    <Loader2 size={13} className="animate-spin" />
-                    Generating...
-                  </>
-                ) : isPlayingAudio ? (
-                  <>
-                    <Volume2 size={13} className="animate-pulse" />
-                    Speaking...
-                  </>
-                ) : (
-                  <>
-                    <Volume2 size={13} />
-                    Speak in Bengali
-                  </>
-                )}
-              </button>
+              <div className="flex h-9 w-full items-stretch overflow-hidden rounded-xl bg-accent-secondary">
+                <button
+                  type="button"
+                  onClick={handleStreamAndSpeak}
+                  disabled={detectedHistory.length === 0 || isGenerating}
+                  className="flex min-w-0 flex-1 items-center justify-center gap-2 px-3 text-xs font-semibold text-white transition hover:brightness-110 active:brightness-95 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {isGenerating ? (
+                    <>
+                      <Loader2 size={13} className="animate-spin" />
+                      Generating...
+                    </>
+                  ) : isPlayingAudio ? (
+                    <>
+                      <Volume2 size={13} className="animate-pulse" />
+                      Speaking...
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 size={13} />
+                      Speak in Bengali
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTtsSettingsOpen((open) => !open)}
+                  aria-label={ttsSettingsOpen ? "Hide TTS settings" : "Show TTS settings"}
+                  aria-expanded={ttsSettingsOpen}
+                  title="Voice & TTS settings"
+                  className="flex w-9 shrink-0 items-center justify-center border-l border-black/20 text-white transition hover:bg-black/15 active:bg-black/25"
+                >
+                  {ttsSettingsOpen ? (
+                    <ChevronDown size={15} />
+                  ) : (
+                    <ChevronUp size={15} />
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         </aside>
@@ -2969,7 +3260,6 @@ export default function SignToTextPage() {
                 type="button"
                 onClick={() => {
                   setTtsEngine("elevenlabs");
-                  setVoiceId("eleven_1");
                   setShowTtsPremiumModal(false);
                   toast.success("Switched to ElevenLabs premium voice.");
                 }}

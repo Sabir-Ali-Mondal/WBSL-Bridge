@@ -426,15 +426,39 @@ def _available_model_classes():
 # FASTAPI APP
 # ─────────────────────────────────────────────
 
+def _active_translation_path() -> Path | None:
+    """Return the en-to-bn-stock.json path inside the active model folder."""
+    run_dir = _active_run_dir()
+    if not run_dir:
+        return None
+    from backend.tts_engine import GLOSS_STOCK_FILENAME
+    return run_dir / GLOSS_STOCK_FILENAME
+
+
+def _active_stock_translations() -> dict[str, str]:
+    """Load the cached stock gloss->Bengali dictionary for the active model."""
+    path = _active_translation_path()
+    if path is None:
+        return {}
+    try:
+        from backend.tts_engine import load_gloss_translations
+        return load_gloss_translations(path=path)
+    except Exception:
+        return {}
+
+
 def _build_catalog():
     classes = _available_model_classes()
     run_dir = _active_run_dir()
     avatar_dir = run_dir / "avatar" if run_dir else None
+    stock_dict = _active_stock_translations()
+    from backend.tts_engine import normalize_gloss_key
     catalog = [
         {
             "id": str(i),
             "label": c,
-            "bengali_meaning": c.replace("_", " ").title(),
+            "stock_translation": stock_dict.get(normalize_gloss_key(c)),
+            "bengali_meaning": stock_dict.get(normalize_gloss_key(c)) or c.replace("_", " ").title(),
             "category": "Alphabet" if len(c) == 1 and c.isalpha() else "Word",
             "type": "word",
             "has_landmarks": bool(avatar_dir and (avatar_dir / c).is_dir()),
@@ -542,13 +566,22 @@ def _check_model_available(path):
 
 @app.get("/api/system/health")
 def health(response: Response):
+    from backend.tts_engine import get_tts_mode
     ai = get_ai_config()
     active = REGISTRY.active or {}
+    tts_mode: str | None = None
+    tts_mode_error: str | None = None
+    try:
+        tts_mode = get_tts_mode()
+    except ValueError as exc:
+        tts_mode_error = str(exc)
     response.headers["Cache-Control"] = "public, max-age=5"
     return {
         "api": True,
         "model": REGISTRY.session is not None,
-        "tts": True,
+        "tts": tts_mode_error is None,
+        "tts_mode": tts_mode,
+        **({"tts_mode_error": tts_mode_error} if tts_mode_error else {}),
         "llm": is_llm_available(),
         "inference_mode": ai["provider"],
         "ai_mode": ai["mode"],
@@ -1814,6 +1847,8 @@ async def stream_landmarks(websocket: WebSocket, session_id: str = "default"):
 def coverage():
     """Vocabulary and avatar-data coverage for the active model."""
     summary = _coverage_summary()
+    stock_dict = _active_stock_translations()
+    from backend.tts_engine import normalize_gloss_key
     return {
         **summary,
         "by_category": {
@@ -1829,7 +1864,8 @@ def coverage():
         "items": [
             {
                 "label": s["label"],
-                "bengali": s["bengali_meaning"],
+                "bengali": stock_dict.get(normalize_gloss_key(s["label"])) or s["bengali_meaning"],
+                "stock_translation": stock_dict.get(normalize_gloss_key(s["label"])),
                 "category": s["category"],
                 "has_landmarks": s["has_avatar"],
                 "has_avatar": s["has_avatar"],
@@ -2161,18 +2197,30 @@ def text_to_sign_llm(payload: TextToSignRequest):
 
 
 # ─────────────────────────────────────────────
-# TTS (Independent Free & ElevenLabs Premium)
+# TTS (Centralised Standard Router & ElevenLabs Premium)
 # ─────────────────────────────────────────────
 @app.post("/api/tts/generate")
 def generate_tts(payload: dict):
     text = payload.get("text", "")
     voice_id = str(payload.get("voice", "1"))
     engine = str(payload.get("engine", "free")).strip().lower()
+    is_gloss = bool(
+        payload.get("is_gloss")
+        or str(payload.get("mode", "")).strip().lower() == "gloss"
+    )
+    output_name = "gloss_speech" if is_gloss else "bengali_speech"
     if not text:
         return {"text": "", "audio_url": None, "engine": engine, "duration_ms": 0, "status": "no_text"}
     try:
         from backend.tts_engine import speak
-        result = speak(text, voice_id=voice_id, engine=engine)
+        result = speak(
+            text,
+            output_name=output_name,
+            voice_id=voice_id,
+            engine=engine,
+            is_gloss=is_gloss,
+            translation_path=_active_translation_path() if is_gloss else None,
+        )
         result["text"] = text
         return result
     except Exception as e:
@@ -2192,12 +2240,21 @@ def serve_tts_audio(filename: str):
     if not filepath.exists():
         raise HTTPException(status_code=404, detail="Audio file not found")
     media_type = "audio/mpeg" if filename.endswith(".mp3") else "audio/wav"
-    return FileResponse(str(filepath), media_type=media_type)
+    return FileResponse(
+        str(filepath),
+        media_type=media_type,
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
 
 
 @app.get("/api/tts/voices")
 def list_tts_voices():
-    from backend.tts_engine import VOICES_FREE, VOICES_ELEVENLABS, is_elevenlabs_configured
+    from backend.tts_engine import (
+        VOICES_FREE,
+        VOICES_ELEVENLABS,
+        get_tts_mode,
+        is_elevenlabs_configured,
+    )
     voices_list = []
     for k, v in VOICES_FREE.items():
         voices_list.append({
@@ -2215,9 +2272,17 @@ def list_tts_voices():
             "tier": "premium",
             "engine_voice": v[1],
         })
+    tts_mode: str | None = None
+    tts_mode_error: str | None = None
+    try:
+        tts_mode = get_tts_mode()
+    except ValueError as exc:
+        tts_mode_error = str(exc)
     return {
         "voices": voices_list,
         "elevenlabs_configured": is_elevenlabs_configured(),
+        "tts_mode": tts_mode,
+        **({"tts_mode_error": tts_mode_error} if tts_mode_error else {}),
     }
 
 
