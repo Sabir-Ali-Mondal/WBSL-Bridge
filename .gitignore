@@ -52,7 +52,7 @@ coverage.xml
 # GGUF quantised LLMs + the koboldcpp runtime (~6.3 GB under models/llm/)
 models/llm/
 *.gguf
-
+*/hand_landmarker.task
 # ONNX graphs, external tensor data, and compiled model artifacts
 
 *.pt
