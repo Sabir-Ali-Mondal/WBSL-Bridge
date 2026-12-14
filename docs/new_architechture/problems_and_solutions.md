@@ -1,4 +1,4 @@
-Here is the full plan as one table in doing order, with the step each one depends on.
+Here is the full list. Steps 1 to 37 are unchanged, and the Air Draw app is added as steps 38 to 48. "Built" means it's in `air_draw.py`, but it still needs checking with a real camera.
 
 | Step | Phase | Task (Previously) | What to do and how to build it (plain steps) | How to check it, and limits | After step |
 |---|---|---|---|---|---|
@@ -39,5 +39,20 @@ Here is the full plan as one table in doing order, with the step each one depend
 | 35 | Grow | **Adding new signs** (Existed, updated) | At least 10 checked takes from more than one person. No retraining to start. Second checker. | Check confusion after each addition. | 17, 25 |
 | 36 | Grow | **Learning safely** (Existed, updated) | Registry, parity gate, hot-swap and rollback exist. Add golden set, per-sign forgetting check, gentle retraining with replay, rebuild fingerprints after each swap. | Swap only if every check passes. | 35 |
 | 37 | Grow | **Sentences** (Existed, updated) | Gloss history to Bengali exists. Add a sign/transition/rest labeller for hands that stay up. | Record sentences with hands up. | 36 |
+| 38 | Air Draw | **Mode switching** (Built) | Three modes: Drawing, Keyboard, Gesture. Switch by showing both open hands, backs to camera, thumbs outward, for 1.5 s, or press M. Q quits. | Lower hands and wait about 2 s before switching again. Crossed hands are not detected. | none |
+| 39 | Air Draw | **Drawing start and save** (Built) | Raise hand above the line for 0.6 s to start. Lower it below the line or out of view for 1 s to save. Trim the lowering motion and smooth the lines. | Very small drawings are ignored. | 38 |
+| 40 | Air Draw | **Drawing gestures** (Built) | Index draws. Index + pinky moves without drawing. Four fingers erase. Three fingers for 1 s undo. Fist or V sign pauses. | Each gesture triggers only its own action. | 39 |
+| 41 | Air Draw | **Identify the drawing** (Built) | Send one request per drawing to the local AI. Get name, type and confidence; show confidence as colour. | Bengali words may still be read wrongly. | 39 |
+| 42 | Air Draw | **Keyboard typing** (Built) | Aim with index, bend to tap. English, Bengali and Bengali numbers. Hold DEL to repeat; CLR, SHF, ENT and EXIT keys. | A tap lands on the aimed key. | 38 |
+| 43 | Air Draw | **Word suggestions** (Built) | Show 4 suggestions using `wordfreq`, typed words and `words.txt`. Guess the next word from built-in phrases and learned use. | No spelling correction. Typed words are saved on the PC. | 42 |
+| 44 | Air Draw | **Shaky-hand gesture capture** (Built) | Hold roughly still for 0.8 s. Allow shake of 0.30 palm length and ignore jumps under 0.3 s. Capture once per pose. | Tune `STABILITY_TOLERANCE` on a real camera. | 38 |
+| 45 | Air Draw | **Wide crop and face blur** (Built) | Crop around both hands with margin. Keep hands and nearby detail sharp, blur the background, and blur the face heavily. | Face detection can miss turned or covered faces; check saved images. | 44 |
+| 46 | Air Draw | **Send the gesture** (Built) | After capture, lower hands below the line or out of view for 1 s to send to the AI. | Every capture that is lowered gets sent once. | 44, 45 |
+| 47 | Air Draw | **One shared text** (Built) | Collect results from all modes. Single letters join (a, b, c → abc); words and sentences get spaces. | Correct mistakes in Keyboard mode. | 41, 43, 46 |
+| 48 | Air Draw | **Camera acceptance test** (New) | Try every rule in all three modes with both hands, different distances and dim light. | Note each failure and adjust one setting at a time. | 38 to 47 |
 
-**Live order once built:** camera → lighting fix → landmarks → hand rescue → hand raise starts → recording → both hands down ends → junk-span gate → repair → normalize and turn → features → model → memory match with DTW → calibrated answer or "unknown" → gloss history → Bengali.
+**Live order once built (sign app):** camera → lighting fix → landmarks → hand rescue → hand raise starts → recording → both hands down ends → junk-span gate → repair → normalize and turn → features → model → memory match with DTW → calibrated answer or "unknown" → gloss history → Bengali.
+
+**Live order (Air Draw):** camera → hand landmarks → mode check → draw, type or capture → local AI for drawings and gestures → shared text.
+
+Step 13 (no images or video saved) is for the sign app. Air Draw does save drawings and cropped gesture images, so revisit that if you merge the two later.
