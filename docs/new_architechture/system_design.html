@@ -1,0 +1,1256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Proposed New Architecture of WBSL Bridge: 4-mode Sign-to-Text (SIGN, DRAW, KEYBOARD, GESTURE) to Unified text collector, LLM sentence builder, and TTS router; separate Text-to-Sign 3D Avatar flowchart using Voice -> STT -> Text Box -> Gloss Planner or Learn Mode -> same 3D Avatar Player and Database.">
+<title>Proposed New Architecture of WBSL Bridge</title>
+<style>
+  /* --- Theme & Layout --- */
+  :root {
+    --bg: #111311;
+    --panel: #181a17;
+    --line: #282b25;
+    --text: #eaeae2;
+    --muted: #989b91;
+    --accent: #26a07b;
+  }
+  * { box-sizing: border-box; }
+  html {
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    scroll-snap-type: y proximity;
+    scroll-behavior: smooth;
+  }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 50% -10%, #1c201b 0%, var(--bg) 65%);
+    font: 14.5px/1.45 "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  }
+
+  /* --- Presentation Slides --- */
+  .slide {
+    min-height: 100vh;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 26px 52px 26px 28px;
+    scroll-snap-align: start;
+    border-bottom: 1px solid rgba(255, 255, 255, .03);
+  }
+  .inner { max-width: 1200px; width: 100%; margin: 0 auto; }
+  .kicker {
+    font-size: 11px;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--accent);
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+  h1 { margin: 0 0 10px; font: 700 36px/1.12 Georgia, serif; color: #f3f3ec; }
+  h2 { margin: 0 0 14px; font: 700 22px/1.2 Georgia, serif; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+  h3 { margin: 0 0 8px; font: 700 14.5px/1.2 Georgia, serif; color: #dcdcd2; }
+  .sub { color: var(--muted); margin: 0 0 22px; font-size: 14.5px; max-width: 86ch; }
+  .foot { color: var(--muted); font-size: 12px; margin: 10px 0 0; max-width: 96ch; }
+
+  /* --- Diagram Panels & 3D Viewports --- */
+  .wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
+  svg, canvas {
+    width: 100%;
+    height: auto;
+    display: block;
+    background: #151714;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .slide svg { max-height: 68vh; }
+  #s6 svg { max-height: 48vh; }
+  #s9 svg { max-height: 17vh; }
+  canvas.sk3d { height: min(54vh, 430px); cursor: grab; touch-action: none; }
+  canvas.sk3d:active { cursor: grabbing; }
+  svg text { font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; }
+
+  /* --- Legends & 3D Controls --- */
+  .leg {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    font-size: 12px;
+    color: #bdbdb2;
+    margin: 8px 4px 0;
+  }
+  .leg i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    margin-right: 5px;
+    vertical-align: -1px;
+  }
+  .sk-ctrl { margin-left: auto; display: flex; gap: 6px; }
+  .sk-ctrl button {
+    background: #1b1e1a;
+    color: #cfd3c6;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 2px 9px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    line-height: 1.2;
+  }
+  .sk-ctrl button:hover { border-color: var(--accent); color: #fff; }
+
+  /* --- Grids, Cards & Tables --- */
+  .ov    { display: grid; grid-template-columns: 2.15fr 1fr; gap: 14px; align-items: stretch; }
+  .two   { display: grid; grid-template-columns: 1.22fr 1fr; gap: 14px; align-items: start; }
+  .cols  { display: grid; grid-template-columns: 1fr 1fr;     gap: 14px; align-items: start; }
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: start; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 13px 15px;
+  }
+  .card b { display: block; font-size: 14px; margin-bottom: 3px; color: #f0f0e8; }
+  .card span { color: var(--muted); font-size: 12.5px; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  th, td { text-align: left; padding: 5.5px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  th { color: var(--muted); font-size: 12px; background: rgba(255, 255, 255, .02); }
+  td:first-child { white-space: nowrap; }
+  .num td:nth-child(2) { color: #ffd9a8; white-space: nowrap; }
+  .num td:nth-child(3) { white-space: nowrap; }
+
+  /* --- Status & Feature Type Badges --- */
+  .s {
+    display: inline-block;
+    padding: 1px 7px;
+    border-radius: 9px;
+    font-size: 11px;
+    font-weight: 700;
+    border: 1px solid;
+  }
+  .s.e  { color: #6fd3b3; border-color: #26a07b; }
+  .s.c  { color: #e8c84a; border-color: #e8c84a; }
+  .s.n  { color: #c4a9f5; border-color: #a07be8; }
+  .t3d  { color: #6fd3b3; border-color: #26a07b; }
+  .tvec { color: #e8c84a; border-color: #e8c84a; }
+  .tsc  { color: #9ad0ff; border-color: #2b7bbf; }
+  .tfl  { color: #bdbdb2; border-color: #666a60; }
+
+  /* --- Deck Navigation --- */
+  .hint { margin-top: 20px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+  .hint kbd { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 11px; color: #cfd3c6; }
+  .deck-nav {
+    position: fixed;
+    right: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    z-index: 20;
+  }
+  .deck-nav a {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #2e332d;
+    border: 1px solid #484f46;
+    display: block;
+    transition: transform .18s, background .18s;
+  }
+  .deck-nav a:hover { background: #6fd3b3; transform: scale(1.25); }
+  .deck-nav a.act { background: var(--accent); border-color: #6fd3b3; transform: scale(1.35); }
+  .deck-badge {
+    position: fixed;
+    right: 16px;
+    bottom: 14px;
+    background: rgba(24, 26, 23, .88);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    color: var(--muted);
+    z-index: 20;
+    backdrop-filter: blur(6px);
+  }
+
+  @media (max-width: 960px) {
+    .slide { padding: 24px 16px; }
+    .ov, .two, .cols, .three { grid-template-columns: 1fr; }
+    .slide svg { max-height: none; }
+  }
+  @media (max-width: 900px) { .cards { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 700px) { .deck-nav { display: none; } }
+</style>
+</head>
+<body>
+
+<nav class="deck-nav" aria-label="Slide navigation">
+  <a href="#s1"  title="1. Overview &amp; Principles"></a>
+  <a href="#s2"  title="2. System Overview (Sign-to-Text &amp; Text-to-Sign)"></a>
+  <a href="#s3"  title="3. Recognising a Sign"></a>
+  <a href="#s4"  title="4. Inside the ONNX Model"></a>
+  <a href="#s5"  title="5. Part-by-Part DTW"></a>
+  <a href="#s6"  title="6. Learning: Normal vs Contributor"></a>
+  <a href="#s7"  title="7. 3D Data per Frame (Sign-to-Text)"></a>
+  <a href="#s8"  title="8. 3D Avatar Rig (Text-to-Sign)"></a>
+  <a href="#s9"  title="9. Camera Speed &amp; Settings"></a>
+  <a href="#s10" title="10. Parts Registry"></a>
+</nav>
+<div class="deck-badge" id="deck-badge">01 / 10</div>
+
+<main>
+  <!-- Slide 01: Hero & Principles -->
+  <section class="slide" id="s1">
+    <div class="inner">
+      <div class="kicker">01 / 10 &mdash; WBSL Bridge</div>
+      <h1>Proposed New Architecture of WBSL Bridge</h1>
+      <p class="sub">Two cleanly separated pipelines: <b>Sign-to-Text</b> (PC webcam or phone camera &rarr; Holistic + Emotion &rarr; 4 modes: SIGN, DRAW, KEYBOARD, GESTURE &rarr; Unified text collector &rarr; LLM sentence builder &rarr; TTS router) and <b>Text-to-Sign</b> (Voice STT &rarr; Text Box &rarr; Gloss Planner, or Learn Mode list &rarr; same 3D Avatar Player &amp; Database). New contributor signs save to <b>both</b> DTW memory and the Avatar Database.</p>
+      <div class="cards">
+        <div class="card"><b>Users are never asked</b><span>Only contributors train the system. Normal mode never writes memory.</span></div>
+        <div class="card"><b>DL proposes, DTW verifies</b><span>DTW checks only DL's top 10 plus glosses DL does not know yet.</span></div>
+        <div class="card"><b>Collected outputs feed LLM</b><span>Calibrated stacker confirms each sign; only confirmed tokens reach the sentence builder.</span></div>
+        <div class="card"><b>DL never sees held-out data</b><span>Calibration, stacker &amp; deploy gate stay unbiased.</span></div>
+        <div class="card"><b>New glosses work both ways</b><span>Contributor reps update DTW memory &amp; export the best rep to Avatar DB.</span></div>
+        <div class="card"><b>PC webcam or phone camera</b><span>Switch anytime. Phone sends WebRTC video only; PC runs Holistic.</span></div>
+        <div class="card"><b>Learn &amp; Live share same avatar</b><span>Choose from list (Learn) or Voice/Text &rarr; Gloss Planner &rarr; same 3D player &amp; DB.</span></div>
+        <div class="card"><b>STT writes into Text Box</b><span>Voice STT (local or ElevenLabs) fills the same input box as typed text.</span></div>
+        <div class="card"><b>Fuzzy NLP algo or LLM planner</b><span>Maps text input directly to avatar gloss sequences.</span></div>
+      </div>
+      <div class="hint">Navigate slides: <kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>Space</kbd> or scroll</div>
+    </div>
+  </section>
+
+  <!-- Slide 02: System Overview -->
+  <section class="slide" id="s2">
+    <div class="inner">
+      <div class="kicker">02 / 10 &mdash; System Architecture</div>
+      <h2>System overview: Sign-to-Text &amp; Text-to-Sign</h2>
+      <div class="ov">
+        <div class="wrap">
+          <h3>Sign-to-Text (4 Modes &rarr; Collector &rarr; LLM &rarr; TTS)</h3>
+          <svg id="d1a" viewBox="0 0 760 830" role="img" aria-label="Sign-to-Text pipeline: Webcam or Phone -> Holistic + Emotion -> Mode manager -> SIGN, DRAW, KEYBOARD, GESTURE -> Unified text collector -> LLM sentence builder -> TTS router -> Speaker, plus Contributor learning"></svg>
+          <div class="leg">
+            <span><i style="background:#26a07b"></i>SIGN &amp; Collector &amp; local TTS</span>
+            <span><i style="background:#c05a2e"></i>DRAW</span>
+            <span><i style="background:#2b7bbf"></i>KEYBOARD, Camera &amp; online TTS</span>
+            <span><i style="background:#d4568a"></i>GESTURE</span>
+            <span><i style="background:#a07be8"></i>Emotion &amp; Contributor</span>
+            <span><i style="background:#e8c84a"></i>LLM, Gate &amp; TTS</span>
+          </div>
+        </div>
+        <div class="wrap">
+          <h3>Text-to-Sign (3D Avatar) Block</h3>
+          <svg id="d1b" viewBox="0 0 360 830" role="img" aria-label="Text-to-Sign flowchart: Voice -> STT -> Text Input Box -> Gloss Planner, or Learn Mode list -> same 3D Avatar Player and Avatar Database"></svg>
+          <div class="leg">
+            <span><i style="background:#e8c84a"></i>Voice, STT, Planner &amp; Player</span>
+            <span><i style="background:#2b7bbf"></i>Shared Text Input Box</span>
+            <span><i style="background:#26a07b"></i>Learn Mode &amp; Extractor</span>
+            <span><i style="background:#8f8f86"></i>Shared Avatar DB</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 03: Recognising a Sign -->
+  <section class="slide" id="s3">
+    <div class="inner">
+      <div class="kicker">03 / 10 &mdash; SIGN Mode Inference</div>
+      <h2>Recognising a sign</h2>
+      <div class="wrap">
+        <svg id="d2" viewBox="0 0 900 420" role="img" aria-label="DL proposes top 10, DTW verifies stage 1 and 2, pairwise check splits look-alikes, calibrated stacker decides; confirmed tokens enter Unified text collector"></svg>
+        <div class="leg">
+          <span><i style="background:#26a07b"></i>Deep learning &amp; collector</span>
+          <span><i style="background:#c05a2e"></i>DTW &amp; pairwise check</span>
+          <span><i style="background:#a07be8"></i>Calibrated stacker &amp; memory gate</span>
+          <span><i style="background:#8f8f86"></i>Clip &amp; rejected outcomes</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 04: Inside the ONNX Model -->
+  <section class="slide" id="s4">
+    <div class="inner">
+      <div class="kicker">04 / 10 &mdash; Neural Architecture</div>
+      <h2>Inside the ONNX model</h2>
+      <div class="wrap">
+        <svg id="d4" viewBox="0 0 820 550" role="img" aria-label="Five feature streams, per-frame fusion, TCN, BiLSTM, 4-head attention, margin classifier and 128-d embedding"></svg>
+        <div class="leg">
+          <span><i style="background:#26a07b"></i>Feature streams &amp; temporal backbone</span>
+          <span><i style="background:#a07be8"></i>Fusion &amp; dual output heads</span>
+          <span><i style="background:#8f8f86"></i>Input tensor</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 05: Part-by-Part DTW -->
+  <section class="slide" id="s5">
+    <div class="inner">
+      <div class="kicker">05 / 10 &mdash; Geometric Verification</div>
+      <h2>Part-by-part DTW</h2>
+      <div class="wrap">
+        <svg id="d5" viewBox="0 0 900 430" role="img" aria-label="Six body-part DTW channels normalised by class scale, aggregated, and blended with joint DTW"></svg>
+        <div class="leg">
+          <span><i style="background:#c05a2e"></i>Part-specific DTW channels</span>
+          <span><i style="background:#a07be8"></i>Normalisation, aggregation &amp; blending</span>
+          <span><i style="background:#8f8f86"></i>Masked input &amp; final class score</span>
+        </div>
+      </div>
+      <p class="foot">A bad total can hide good parts. Each part is scored on its own, frames where a hand was not detected cost nothing for that part, and the worst part is down-weighted. Face includes mouth opening.</p>
+    </div>
+  </section>
+
+  <!-- Slide 06: Learning Loop -->
+  <section class="slide" id="s6">
+    <div class="inner">
+      <div class="kicker">06 / 10 &mdash; Continuous Improvement</div>
+      <h2>Learning: normal user, contributor &amp; avatar saving</h2>
+      <table>
+        <tr><th>Mode</th><th>Who</th><th>What the system does</th></tr>
+        <tr><td>Normal</td><td>Everyday users</td><td>Recognises via SIGN, DRAW, KEYBOARD &amp; GESTURE. Unified text collector sends confirmed tokens to the LLM sentence builder. Never asks the user, never writes memory or avatar DB.</td></tr>
+        <tr><td>Contributor</td><td>Training team</td><td>Prompts a gloss, records repetitions, runs quality checks, grows DTW memory, assigns clip-hash pools, and promotes the cleanest rep to the <b>3D Avatar Database</b> so new glosses work in both directions.</td></tr>
+      </table>
+      <div class="wrap" style="margin-top:12px">
+        <svg id="d3" viewBox="0 0 960 310" role="img" aria-label="Contributor learning loop feeding DTW memory, clip-hash pools for DL retraining, and cleanest rep export to Avatar Database"></svg>
+        <div class="leg">
+          <span><i style="background:#a07be8"></i>Contributor gate &amp; held-out calibration</span>
+          <span><i style="background:#c05a2e"></i>Instant DTW memory</span>
+          <span><i style="background:#26a07b"></i>DL retrain &amp; Avatar extract</span>
+          <span><i style="background:#e8c84a"></i>Avatar DB &amp; Gloss Planner</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 07: 3D Data per Frame (Sign-to-Text Rig) -->
+  <section class="slide" id="s7">
+    <div class="inner">
+      <div class="kicker">07 / 10 &mdash; Sign-to-Text Features</div>
+      <h2>3D data per frame (Recognition Rig)</h2>
+      <div class="two">
+        <div class="wrap">
+          <canvas class="sk3d" id="sk" aria-label="Interactive 3D recognition skeleton showing only tracked points inside the shoulder box — drag to orbit"></canvas>
+          <div class="leg">
+            <span><i style="background:#26a07b"></i>Left hand (16 pts, 3D)</span>
+            <span><i style="background:#c05a2e"></i>Right hand (16 pts, 3D)</span>
+            <span><i style="background:#e8c84a"></i>PIP/DIP centre &amp; x-axis</span>
+            <span><i style="background:#2b7bbf"></i>Shoulders, elbows, wrists &amp; y-axis</span>
+            <span><i style="background:#d4568a"></i>Head anchors (rounded contour) &amp; z-depth</span>
+            <span><i style="background:#ff6b9d"></i>Mouth (4 pts 3D + opening/width)</span>
+            <span><i style="background:#a07be8"></i>Torso centerline: chest (opt.) &amp; waist ref</span>
+            <span class="sk-ctrl">
+              <button type="button" id="sk-play" title="Pause or resume motion">&#9208;</button>
+              <button type="button" id="sk-reset" title="Reset 3D camera">&#8634;</button>
+            </span>
+          </div>
+        </div>
+        <table class="num">
+          <tr><th>Group</th><th>Numbers</th><th>Type</th><th>Notes</th></tr>
+          <tr><td>Hand shape</td><td>96</td><td><span class="s t3d">3D pts</span></td><td>16 pts &times; 2 hands: wrist + base, centre, tip per finger (x, y, z)</td></tr>
+          <tr><td>Palm dir &amp; normal</td><td>12</td><td><span class="s tvec">3D vec</span></td><td>Unit vectors from each shaded palm plane (left &amp; right)</td></tr>
+          <tr><td>Wrist &amp; elbow pos</td><td>12</td><td><span class="s t3d">3D pts</span></td><td>Left &amp; right wrist and elbow (x, y, z) in shoulder box</td></tr>
+          <tr><td>Head anchors</td><td>18</td><td><span class="s t3d">3D pts</span></td><td>Forehead, chin, 2 ears, 2 eyes (x, y, z)</td></tr>
+          <tr><td>Mouth</td><td>14</td><td><span class="s t3d">3D</span>+<span class="s tsc">2D</span></td><td>4 lip/corner points (x, y, z) + opening ratio &amp; width</td></tr>
+          <tr><td>Head angle &amp; twist</td><td>2</td><td><span class="s tsc">Scalar</span></td><td>Head tilt from vertical, shoulder z-depth difference</td></tr>
+          <tr><td>Waist centre</td><td>3</td><td><span class="s t3d">3D pts</span></td><td>Torso-centerline height reference (x, y, z)</td></tr>
+          <tr><td>Wrist-to-face dist</td><td>6</td><td><span class="s tsc">Scalar</span></td><td>3D distances to forehead, mouth, chin (left &amp; right)</td></tr>
+          <tr><td>Hand flags, duration</td><td>3</td><td><span class="s tfl">Flag</span></td><td>Presence flags + clip duration (never augmented)</td></tr>
+          <tr><td><b>Base total</b></td><td><b>166</b></td><td></td><td>model input (64, 166)</td></tr>
+          <tr><td>Hand to body (opt.)</td><td>+40</td><td><span class="s tsc">Scalar</span></td><td>Wrist &amp; index tip to ears, eyes, mouth, chest, waist</td></tr>
+          <tr><td>Hand to hand (opt.)</td><td>+3</td><td><span class="s tsc">Scalar</span></td><td>Wrist, index tip, thumb tip 3D gaps</td></tr>
+          <tr><td>Finger detail (opt.)</td><td>+26</td><td><span class="s tsc">Scalar</span></td><td>Bend angles, thumb gaps, finger spread</td></tr>
+          <tr><td>Velocity</td><td>in model</td><td><span class="s tvec">3D/dt</span></td><td>Per-joint motion + mouth opening delta</td></tr>
+          <tr><td><b>All groups</b></td><td><b>~235</b></td><td></td><td>add optional groups one at a time</td></tr>
+        </table>
+      </div>
+      <p class="foot"><b>Drag to orbit 3D view.</b> Shoulder-box axes (x yellow, y blue, z pink) sit at the back-left corner so they never crowd the throat or front view. Every dot is <b>3D (x, y, z)</b>; palm meshes yield <b>3D unit vectors</b>; opening ratio, tilt, twist, distances &amp; optional gaps/angles are <b>scalars</b>. Both <b>chest</b> (opt.) and <b>waist centre</b> lie on the neutral vertical torso centerline—independent of body build or chest depth.</p>
+    </div>
+  </section>
+
+  <!-- Slide 08: 3D Avatar Rig (Text-to-Sign Storage) -->
+  <section class="slide" id="s8">
+    <div class="inner">
+      <div class="kicker">08 / 10 &mdash; Text-to-Sign Storage</div>
+      <h2>3D avatar rig &amp; saved files</h2>
+      <div class="two">
+        <div class="wrap">
+          <canvas class="sk3d" id="sk-av" aria-label="Interactive 3D avatar skeleton inside the same 3D box showing 21-point hands, 4-point shoulders and elbows, 21-point face with pink inner lips, static torso mesh, derived throat pivot, and back-corner axes — drag to orbit"></canvas>
+          <div class="leg">
+            <span><i style="background:#26a07b"></i>Left hand (21 pts, hands.npy)</span>
+            <span><i style="background:#c05a2e"></i>Right hand (21 pts, hands.npy)</span>
+            <span><i style="background:#2b7bbf"></i>Shoulders + elbows (4 pts, pose.npy)</span>
+            <span><i style="background:#d4568a"></i>Face (19 pts, face.npy)</span>
+            <span><i style="background:#ff6b9d"></i>Pink inner lips 13, 14</span>
+            <span><i style="background:#8f8f86"></i>Static torso mesh (0 pts)</span>
+            <span><i style="background:#e8c84a"></i>Derived throat pivot &amp; x/y/z back axes</span>
+            <span class="sk-ctrl">
+              <button type="button" id="av-play" title="Pause or resume motion">&#9208;</button>
+              <button type="button" id="av-reset" title="Reset 3D camera">&#8634;</button>
+            </span>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <table>
+            <tr><th>Part</th><th>Pts</th><th>File</th></tr>
+            <tr><td>Hands</td><td>21 &times; 2 = 42</td><td><code>hands.npy</code></td></tr>
+            <tr><td>Shoulders + elbows</td><td>4</td><td><code>pose.npy</code></td></tr>
+            <tr><td>Face (19 + inner lips)</td><td>21</td><td><code>face.npy</code></td></tr>
+            <tr><td>Torso / hips / waist</td><td>0</td><td>static mesh</td></tr>
+            <tr><td>Throat / head pivot</td><td>derived</td><td>at render time</td></tr>
+          </table>
+          <div class="card">
+            <b>Why stored separately from training features</b>
+            <span>Pink inner lips 13, 14 drive mouth-opening animation. Torso never moves, so body shape cannot distort the simulation.</span>
+          </div>
+          <div class="card">
+            <b>Saving new contributed signs for Avatar</b>
+            <span>When a contributor records a new gloss and passes the Quality Gate, the cleanest repetition is run through <code>avatar_extract.py</code> to save <code>hands.npy</code>, <code>pose.npy</code>, and <code>face.npy</code> into the shared Avatar Database so both Learn Mode and Live Voice/Text can play it in the same 3D player.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 09: Camera Speed & Key Settings -->
+  <section class="slide" id="s9">
+    <div class="inner">
+      <div class="kicker">09 / 10 &mdash; Adaptation &amp; Parameters</div>
+      <h2>Camera speed &amp; key settings</h2>
+      <div class="wrap" style="margin-bottom:14px">
+        <svg id="d6" viewBox="0 0 900 132" role="img" aria-label="3-second speed test followed by gradual step-down settings"></svg>
+      </div>
+      <div class="three">
+        <table>
+          <tr><th>ONNX model</th><th>Value</th></tr>
+          <tr><td>Input</td><td>(64, 166) float32, up to ~235 opt.</td></tr>
+          <tr><td>Front end</td><td>5 streams + per-frame fusion</td></tr>
+          <tr><td>Temporal</td><td>TCN (4 blocks, d=1,2,4,8) + 2-layer BiLSTM (128)</td></tr>
+          <tr><td>Pooling</td><td>4-head attention + mean + max, LayerNorm</td></tr>
+          <tr><td>Dropout</td><td>0.3</td></tr>
+          <tr><td>Outputs</td><td>Margin classifier + 128-d embedding</td></tr>
+          <tr><td>Optimiser</td><td>AdamW, lr 2e-3, wd 1e-2, EMA</td></tr>
+          <tr><td>Schedule</td><td>One-cycle, 15 ep, stop 10, batch 32, clip 1.0</td></tr>
+          <tr><td>Loss</td><td>Label smoothing 0.1 + SupCon</td></tr>
+          <tr><td>Augment</td><td>Noise 0.01, crop 0-10%, rot 8&deg;, scale &plusmn;5%, drop, mirror, warp</td></tr>
+          <tr><td>Inference</td><td>3 seeds &times; 4 warps, temp scaled</td></tr>
+          <tr><td>Export</td><td>ONNX vs PyTorch diff &lt; 1e-3</td></tr>
+        </table>
+        <table>
+          <tr><th>DTW &amp; decision</th><th>Value</th></tr>
+          <tr><td>Channels</td><td>LH, RH, both, body, face (mouth), rest, + joint</td></tr>
+          <tr><td>Weights</td><td>LH 1.0, RH 1.0, both 0.85, body 0.55, face 0.35, rest 0.70</td></tr>
+          <tr><td>Aggregate</td><td>Quiet &times;0.35, worst &times;0.45; 0.45 joint + 0.55 parts</td></tr>
+          <tr><td>Band, refs</td><td>Band 10 (deep 16), avg 3 refs (deep 5), slack 4</td></tr>
+          <tr><td>Stage 1</td><td>3-4 cover refs = min(4, budget/cand) on top 10 + new</td></tr>
+          <tr><td>Stage 2</td><td>Top 3, deep band, chamfer blend 0.20</td></tr>
+          <tr><td>Signal</td><td>Position + velocity</td></tr>
+          <tr><td>Pruning</td><td>Outliers beyond 3 MAD</td></tr>
+          <tr><td>Outcomes</td><td>Recognised (to collector), low conf. (held), unknown</td></tr>
+        </table>
+        <table>
+          <tr><th>Capture, data &amp; avatar</th><th>Value</th></tr>
+          <tr><td>Camera</td><td>Switch PC webcam or phone (WebRTC); PC runs Holistic</td></tr>
+          <tr><td>Speed test</td><td>3s, then light model, w=480, rescue off, else notice</td></tr>
+          <tr><td>Timing</td><td>Per-frame capture timestamps with landmarks</td></tr>
+          <tr><td>Span</td><td>Raise 3 frames, lower 6, max 6s</td></tr>
+          <tr><td>Clip</td><td>64 frames, first complete frame at/after pos</td></tr>
+          <tr><td>Pools</td><td>Train, val, held-out; split by video, clip hash</td></tr>
+          <tr><td>Memory</td><td>Contributor-labelled &amp; checked; normal never writes</td></tr>
+          <tr><td>Avatar DB</td><td>Shared DB (hands/pose/face.npy) for Learn &amp; Live</td></tr>
+          <tr><td>Planner</td><td>Fuzzy NLP algorithm or LLM</td></tr>
+          <tr><td>STT</td><td>Local or ElevenLabs cloud STT &rarr; Text Box</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 10: Parts Registry -->
+  <section class="slide" id="s10">
+    <div class="inner">
+      <div class="kicker">10 / 10 &mdash; Implementation Scope</div>
+      <h2>Parts registry</h2>
+      <div class="cols">
+        <table>
+          <tr><th>Sign-to-Text &amp; Training</th><th>Responsibility</th><th>Status</th></tr>
+          <tr><td>Phone page</td><td>Optional camera; rear cam via direct WebRTC.</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>Signal relay</td><td>Pairs phone &amp; PC. Video bypasses backend.</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>PC Sign-to-Text</td><td>Webcam/phone switcher, Holistic, 4 modes, buffers.</td><td><span class="s c">change</span></td></tr>
+          <tr><td>Holistic worker</td><td>Video to 3D landmarks + timestamps (GPU/CPU).</td><td><span class="s c">change</span></td></tr>
+          <tr><td>Emotion ViT-ONNX</td><td>Tags mood every 5 s for sentence builder.</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>Contributor mode</td><td>Prompts sign, quality gate, writes memory, pools &amp; avatar rep.</td><td><span class="s n">new</span></td></tr>
+          <tr><td>Clip builder</td><td>Landmarks to 64&times;166 clip + gap repair.</td><td><span class="s c">change</span></td></tr>
+          <tr><td>ONNX model</td><td>Proposes top 10 classes + 128-d embedding.</td><td><span class="s c">change</span></td></tr>
+          <tr><td>DTW verifier</td><td>Part-by-part check on top 10 + new glosses.</td><td><span class="s c">change</span></td></tr>
+          <tr><td>Pairwise check</td><td>Splits look-alike signs via differing parts.</td><td><span class="s n">new</span></td></tr>
+          <tr><td>Calibrated stacker</td><td>Honest confidence &rarr; 1 of 3 outcomes.</td><td><span class="s n">new</span></td></tr>
+          <tr><td>extract.py</td><td>Videos &amp; contributor clips to feature arrays.</td><td><span class="s c">change</span></td></tr>
+          <tr><td>train.py</td><td>Trains ONNX, checks export (&lt;1e-3), uses pools.</td><td><span class="s c">change</span></td></tr>
+          <tr><td>Deploy gate</td><td>Deploys only if better on held-out clips.</td><td><span class="s n">new</span></td></tr>
+        </table>
+        <table>
+          <tr><th>Language, Text-to-Sign &amp; Ops</th><th>Responsibility</th><th>Status</th></tr>
+          <tr><td>DRAW / KEYBOARD / GESTURE</td><td>Stroke PNG, virtual tap keys, steady hand PNG.</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>Vision LLM</td><td>Converts DRAW PNG &amp; GESTURE PNG to text/gloss.</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>Unified text collector</td><td>Joins confirmed tokens (5-gloss windows, glossary).</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>Sentence builder</td><td>Fluent Bengali from collected tokens (mood aware).</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>TTS router</td><td>Routes to BanglaTTS (local), Edge TTS, or ElevenLabs.</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>Text-to-Sign page</td><td>Shared Text Box (STT or typed) &amp; Learn list mode.</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>STT (Voice &rarr; Text Box)</td><td>Local or ElevenLabs cloud STT writes to Text Box.</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>Gloss planner</td><td>Fuzzy NLP algo or LLM &rarr; avatar glosses (auto-updated).</td><td><span class="s c">change</span></td></tr>
+          <tr><td>Avatar DB &amp; player</td><td>Same 3D player &amp; DB for Learn &amp; Live signing.</td><td><span class="s e">exists</span></td></tr>
+          <tr><td>avatar_extract.py</td><td>Videos &amp; best contributor rep &rarr; Avatar DB.</td><td><span class="s c">change</span></td></tr>
+          <tr><td>Admin and ops</td><td>Models, health, clips, activate &amp; rescan.</td><td><span class="s e">exists</span></td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ==========================================================================
+     1. SVG Helper & Shared Palette
+     ========================================================================== */
+  var NS = "http://www.w3.org/2000/svg";
+  var COL = {
+    G:  "#8f8f86",
+    GR: "#26a07b",
+    OR: "#c05a2e",
+    BL: "#2b7bbf",
+    PK: "#d4568a",
+    VI: "#a07be8",
+    YE: "#e8c84a"
+  };
+
+  function createSvg(id) {
+    var svg = document.getElementById(id);
+    var markers = {};
+
+    function el(tag, attrs, parent) {
+      var node = document.createElementNS(NS, tag);
+      for (var k in attrs) node.setAttribute(k, attrs[k]);
+      (parent || svg).appendChild(node);
+      return node;
+    }
+
+    var defs = el("defs", {});
+    function arrowMarker(color) {
+      var key = "m_" + id + "_" + color.replace(/[^a-zA-Z0-9]/g, "");
+      if (!markers[key]) {
+        markers[key] = true;
+        var m = el("marker", { id: key, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto" }, defs);
+        el("path", { d: "M0 0L10 5L0 10z", fill: color }, m);
+      }
+      return "url(#" + key + ")";
+    }
+
+    return {
+      el: el,
+      box: function (x, y, w, lines, color, dashed) {
+        var h = lines.length === 2 ? 46 : lines.length === 3 ? 62 : 80;
+        el("rect", {
+          x: x, y: y, width: w, height: h, rx: 8,
+          fill: "#1b1d1a", stroke: color, "stroke-width": 1.4,
+          "stroke-dasharray": dashed ? "6 4" : "none"
+        });
+        lines.forEach(function (txt, idx) {
+          var t = el("text", {
+            x: x + w / 2,
+            y: y + 18 + idx * 16,
+            "text-anchor": "middle",
+            fill: idx ? "#a9aca2" : "#eaeae2",
+            "font-size": idx ? 10.5 : 12.5,
+            "font-weight": idx ? 400 : 700
+          });
+          t.textContent = txt;
+        });
+      },
+      ln: function (d, color, dashed, noMarker, width, opacity) {
+        color = color || COL.G;
+        el("path", {
+          d: d, fill: "none", stroke: color,
+          "stroke-width": width || 1.5,
+          "stroke-opacity": opacity == null ? 1 : opacity,
+          "stroke-dasharray": dashed ? "5 4" : "none",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+          "marker-end": noMarker ? "none" : arrowMarker(color)
+        });
+      },
+      t: function (x, y, txt, color, size, anchor, weight) {
+        var q = el("text", {
+          x: x, y: y,
+          fill: color || "#a9aca2",
+          "font-size": size || 11,
+          "text-anchor": anchor || "start",
+          "font-weight": weight || 400
+        });
+        q.textContent = txt;
+      }
+    };
+  }
+
+  /* ==========================================================================
+     2. Architecture Diagrams
+     ========================================================================== */
+  function buildSignToTextOverview() {
+    var a = createSvg("d1a");
+    a.box(24, 16, 158, ["Signal Relay", "pairs phone & PC"], COL.G);
+    a.box(244, 16, 252, ["Webcam or Phone (WebRTC)", "switch anytime, 30 fps"], COL.BL);
+    a.ln("M182 39L242 39", COL.G, 1);
+
+    a.box(164, 84, 332, ["MediaPipe Holistic + robustness", "browser worker, 3s speed test, gap repair"], COL.G);
+    a.box(526, 84, 200, ["Emotion ViT-ONNX", "mood tag every 5 s"], COL.VI);
+    a.ln("M370 62L370 82", COL.BL);
+    a.ln("M496 107L524 107", COL.VI);
+
+    a.box(254, 152, 212, ["Mode manager", "backs of hands 1.5 s, or keys"], COL.YE);
+    a.ln("M360 130L360 150", COL.G);
+
+    /* 4 Input Modes */
+    a.ln("M360 198L360 212", COL.G, 0, 1);
+    [104, 284, 464, 644].forEach(function (cx, i) {
+      a.ln("M360 212L" + cx + " 212L" + cx + " 226", [COL.GR, COL.OR, COL.BL, COL.PK][i]);
+    });
+    a.box(24,  228, 160, ["SIGN", "span, 64 frames, 166 feats", "ONNX top 10 + DTW verify", "calibrated stacker"], COL.GR);
+    a.box(204, 228, 160, ["DRAW", "index fingertip stroke", "Chaikin smoothing", "rendered to PNG"], COL.OR);
+    a.box(384, 228, 160, ["KEYBOARD", "index aim, bend to tap", "ENG / BN virtual keys", "learns your words"], COL.BL);
+    a.box(564, 228, 160, ["GESTURE", "hold steady 0.8 s", "crop hands, blur faces", "saved as PNG"], COL.PK);
+
+    /* Vision LLM for DRAW & GESTURE */
+    a.box(204, 332, 160, ["Vision LLM", "drawing to letter/word"], COL.YE, 1);
+    a.box(564, 332, 160, ["Vision LLM", "hand shape to gloss"], COL.YE, 1);
+    a.ln("M284 308L284 330", COL.OR);
+    a.ln("M644 308L644 330", COL.PK);
+
+    /* Unified text collector */
+    a.box(204, 408, 340, ["Unified text collector", "joins confirmed tokens, 5-gloss windows", "glossary gives instant Bengali"], COL.GR);
+    a.ln("M104 308L104 439L202 439", COL.GR);
+    a.ln("M284 378L284 406", COL.YE);
+    a.ln("M464 308L464 406", COL.BL);
+    a.ln("M644 378L644 452L546 452", COL.YE);
+    a.ln("M726 107L744 107L744 424L546 424", COL.VI, 1);
+
+    /* LLM Sentence Builder & TTS Router */
+    a.box(204, 502, 340, ["LLM sentence builder", "one call per utterance", "fluent Bengali, mood aware"], COL.YE, 1);
+    a.ln("M374 470L374 500", COL.G);
+
+    a.box(274, 592, 200, ["TTS router", "engine from .env"], COL.YE);
+    a.ln("M374 564L374 590", COL.YE);
+    a.ln("M374 638L374 652", COL.YE, 0, 1);
+    a.ln("M374 652L220 652L220 666", COL.YE);
+    a.ln("M374 652L374 666", COL.YE);
+    a.ln("M374 652L528 652L528 666", COL.YE);
+
+    a.box(148, 668, 144, ["local", "BanglaTTS, free"], COL.GR);
+    a.box(302, 668, 144, ["online", "Edge TTS, free"], COL.BL);
+    a.box(456, 668, 144, ["premium", "ElevenLabs, opt-in"], COL.YE, 1);
+
+    a.ln("M220 714L220 732L374 732", COL.G, 0, 1);
+    a.ln("M528 714L528 732L374 732", COL.G, 0, 1);
+    a.ln("M374 714L374 748", COL.YE);
+    a.box(274, 750, 200, ["Speaker", "natural Bengali speech"], COL.YE);
+
+    /* Contributor Learning & Avatar Sync */
+    a.box(24, 502, 158, ["Contributor Gate", "OFF translate, ON learn"], COL.VI);
+    a.ln("M204 452L188 452L188 486L103 486L103 500", COL.VI);
+    a.box(24, 578, 158, ["DTW, Pools & DL", "instant DTW + ONNX retrain"], COL.GR, 1);
+    a.ln("M103 548L103 576", COL.VI);
+    a.ln("M24 601L10 601L10 268L22 268", COL.GR, 1);
+    a.t(18, 354, "verified signs", COL.GR, 10);
+    a.t(18, 368, "return to SIGN", COL.GR, 10);
+    a.ln("M103 624L103 814L756 814", COL.GR, 1);
+    a.t(214, 807, "best clean rep -> Avatar DB", COL.GR, 10);
+  }
+
+  function buildTextToSignOverview() {
+    var a2 = createSvg("d1b");
+
+    /* Single-line Live Voice -> STT -> Text Input Box -> Gloss Planner + Learn Mode -> shared 3D Avatar Player & DB */
+    a2.box(18,  24, 166, ["Voice (Optional)", "mic speech input"], COL.YE);
+    a2.box(198, 24, 144, ["Learn Mode", "pick sign from list"], COL.GR);
+
+    a2.box(18, 114, 166, ["STT (Voice -> Text)", "Local or ElevenLabs"], COL.YE);
+    a2.ln("M101 70L101 112", COL.YE);
+
+    a2.box(18, 204, 166, ["Text Input Box", "STT writes here, or type"], COL.BL);
+    a2.ln("M101 160L101 202", COL.YE);
+
+    a2.box(18, 294, 166, ["Gloss Planner", "Fuzzy NLP algo or LLM"], COL.YE, 1);
+    a2.ln("M101 250L101 292", COL.BL);
+
+    a2.box(34, 404, 292, ["3D Avatar Player", "performs live (same player)"], COL.YE);
+    a2.ln("M101 340L101 402", COL.YE);
+    a2.ln("M270 70L270 402", COL.GR);
+
+    a2.box(34, 534, 292, ["Avatar Database", "hands.npy, pose.npy, face.npy", "same DB for Learn & Live"], COL.G);
+    a2.ln("M180 534L180 452", COL.G);
+
+    a2.box(34, 684, 292, ["avatar_extract.py", "videos & best contributor rep"], COL.GR);
+    a2.ln("M180 684L180 598", COL.G);
+    a2.ln("M2 814L180 814L180 732", COL.GR, 1);
+  }
+
+  function buildSignRecognition() {
+    var b = createSvg("d2");
+    b.box(25,  30, 150, ["Input Clip", "64 x 166, 3D"], COL.G);
+    b.box(200, 30, 150, ["ONNX Model", "5-stream, top 10"], COL.GR);
+    b.box(375, 30, 150, ["Candidate Set", "top 10 + new glosses"], COL.OR);
+    b.box(550, 30, 150, ["DTW Stage 1", "3 or 4 cover refs"], COL.OR);
+    b.box(725, 30, 150, ["DTW Stage 2", "top 3, deep, chamfer"], COL.OR);
+    [[175, 200], [350, 375], [525, 550], [700, 725]].forEach(function (p) {
+      b.ln("M" + p[0] + " 53L" + (p[1] - 2) + " 53");
+    });
+
+    b.box(725, 145, 150, ["Pairwise Check", "top 2, confusable parts"], COL.OR);
+    b.ln("M800 76L800 143", COL.OR);
+    b.box(465, 145, 180, ["Calibrated Stacker", "fit on held-out clips"], COL.VI);
+    b.ln("M725 168L647 168", COL.OR);
+    b.ln("M275 76L275 168L463 168", COL.GR);
+
+    b.t(25, 112, "DL proposes top 10. DTW checks only those + new glosses.", COL.G, 12);
+    b.t(25, 130, "Stacker combines DL + DTW evidence into honest confidence.", COL.G, 12);
+
+    b.ln("M555 191L555 228", COL.VI, 0, 1);
+    b.ln("M555 228L350 228L350 260", COL.VI);
+    b.ln("M555 228L555 260", COL.VI);
+    b.ln("M555 228L765 228L765 260", COL.VI);
+
+    b.box(255, 260, 190, ["Recognised", "to Unified text collector"], COL.GR);
+    b.box(460, 260, 190, ["Low Confidence", "held back from collector"], COL.G);
+    b.box(670, 260, 190, ["Unknown", "ignored (no noise added)"], COL.G);
+
+    b.box(255, 342, 605, ["Confirmed Tokens Only", "only recognised signs enter Unified text collector; normal mode never writes memory"], COL.VI, 1);
+  }
+
+  function buildOnnxModel() {
+    var f = createSvg("d4");
+    f.box(210, 18, 400, ["Input Clip", "(64, 166) float32, up to ~235 with optional groups"], COL.G);
+    f.ln("M410 64L410 86", COL.G, 0, 1);
+    var streams = [
+      ["Hand Shape",   "Finger bends"],
+      ["Hand to Body", "Anchor gaps"],
+      ["Hand to Hand", "Wrist & tip gaps"],
+      ["Face & Mouth", "Mouth opening"],
+      ["Motion",       "Joint velocity"]
+    ];
+    [106, 258, 410, 562, 714].forEach(function (cx, i) {
+      f.ln("M410 86L" + cx + " 86L" + cx + " 102", COL.GR);
+      f.box(cx - 68, 102, 136, streams[i], COL.GR);
+      f.ln("M" + cx + " 148L" + cx + " 170L410 170", COL.G, 0, 1);
+    });
+    f.ln("M410 170L410 188", COL.G);
+    f.el("rect", { x: 185, y: 180, width: 450, height: 340, rx: 12, fill: "none", stroke: COL.G, "stroke-dasharray": "6 4" });
+    f.box(210, 190, 400, ["Per-Frame Fusion", "joint attention or small GCN"], COL.VI);
+    f.ln("M410 236L410 258", COL.VI);
+    f.box(210, 258, 400, ["TCN (4 Residual Blocks)", "dilations 1, 2, 4, 8 — local motion pieces"], COL.GR);
+    f.ln("M410 304L410 326", COL.GR);
+    f.box(210, 326, 400, ["BiLSTM (2 Layers, hidden 128)", "temporal order of the sign"], COL.GR);
+    f.ln("M410 372L410 394", COL.GR);
+    f.box(210, 394, 400, ["4-Head Attention + Mean + Max Pool", "key frames + LayerNorm"], COL.GR);
+    f.ln("M410 440L410 462", COL.GR);
+    f.box(210, 462, 400, ["Output Heads", "margin classifier scores + 128-d embedding"], COL.VI);
+    f.t(410, 538, "Single ONNX model | Inference: 3 seeds x 4 time-warped views | Export diff < 1e-3", COL.G, 11.5, "middle");
+  }
+
+  function buildPartDtw() {
+    var g5 = createSvg("d5");
+    g5.box(250, 20, 400, ["Query Clip + Part Masks", "missing-hand frames cost nothing for that part"], COL.G);
+    g5.ln("M450 66L450 85", COL.G, 0, 1);
+    var parts = [
+      ["Left Hand",    "weight 1.00"],
+      ["Right Hand",   "weight 1.00"],
+      ["Both Hands",   "weight 0.85"],
+      ["Body",         "weight 0.55"],
+      ["Face + Mouth", "weight 0.35"],
+      ["Rest",         "weight 0.70"]
+    ];
+    parts.forEach(function (n, i) {
+      var x = 28 + 122 * i, cx = x + 56;
+      g5.ln("M450 85L" + cx + " 85L" + cx + " 100", COL.OR);
+      g5.box(x, 100, 112, n, COL.OR);
+      g5.ln("M" + cx + " 146L" + cx + " 170L374 170", COL.G, 0, 1);
+    });
+    g5.box(760, 100, 112, ["Joint DTW", "all together"], COL.VI);
+    g5.ln("M450 85L816 85L816 100", COL.VI);
+    g5.ln("M374 170L374 188", COL.G);
+    g5.box(28, 188, 692, ["Normalise, Weight & Aggregate", "divide by class LOO scale, quiet part x0.35, worst part x0.45"], COL.VI);
+    g5.ln("M374 234L374 260L450 260L450 282", COL.VI);
+    g5.ln("M816 146L816 260L450 260", COL.VI, 0, 1);
+    g5.box(290, 282, 320, ["Blend with Joint DTW", "0.45 joint + 0.55 parts"], COL.VI);
+    g5.ln("M450 328L450 360", COL.VI);
+    g5.box(270, 360, 360, ["Class Score (lower is better)", "Stage 1: 3-4 cover refs | Stage 2: top 3, deep + chamfer"], COL.G);
+  }
+
+  function buildLearningLoop() {
+    var c = createSvg("d3");
+    c.box(34,  112, 175, ["Prompted Sign", "app names gloss + reps"], COL.VI);
+    c.box(246, 112, 175, ["Quality Gate", "hands visible, MAD <= 3"], COL.VI);
+    c.box(468,  18, 200, ["DTW Memory", "grows instantly, new glosses"], COL.OR);
+    c.box(468, 112, 200, ["Clip-Hash Split", "by video / signer / session"], COL.G);
+    c.box(720,  64, 205, ["Held-Out Pool", "calibration, stacker & gate"], COL.VI);
+    c.box(720, 144, 205, ["Scheduled DL Retrain", "champion vs challenger"], COL.GR);
+    c.box(468, 224, 200, ["Best Clean Rep", "avatar_extract.py (.npy)"], COL.GR);
+    c.box(720, 224, 205, ["Avatar DB & Planner", "new sign playable both ways"], COL.YE);
+    c.ln("M209 135L244 135", COL.VI);
+    c.ln("M421 135L444 135L444 41L466 41", COL.VI);
+    c.ln("M421 135L466 135", COL.VI);
+    c.ln("M444 135L444 247L466 247", COL.VI);
+    c.ln("M668 135L694 135L694 87L718 87", COL.G);
+    c.ln("M694 135L694 167L718 167", COL.GR);
+    c.ln("M668 247L718 247", COL.YE);
+    c.t(34, 46, "DL never sees held-out clips.", COL.G, 11.5);
+    c.t(34, 64, "New glosses update DTW & Avatar DB immediately.", COL.G, 11.5);
+  }
+
+  function buildDeviceSpeed() {
+    var h = createSvg("d6");
+    h.t(20, 30, "Fast enough: run at full settings. Otherwise step down only as far as needed.", COL.G, 12);
+    var steps = [
+      ["Speed Test",  "3 seconds"],
+      ["Step 1",      "lighter model"],
+      ["Step 2",      "width 480"],
+      ["Step 3",      "hand rescue off"],
+      ["Slow Device", "use phone or server"]
+    ];
+    steps.forEach(function (n, i) {
+      var x = 20 + 175 * i;
+      h.box(x, 50, 152, n, i === 4 ? COL.G : COL.BL, i === 4 ? 1 : 0);
+      if (i < 4) h.ln("M" + (x + 152) + " 73L" + (x + 173) + " 73", COL.BL);
+    });
+  }
+
+  buildSignToTextOverview();
+  buildTextToSignOverview();
+  buildSignRecognition();
+  buildOnnxModel();
+  buildPartDtw();
+  buildLearningLoop();
+  buildDeviceSpeed();
+
+  /* ==========================================================================
+     3. Interactive 3D Skeleton Engine & Rig Scenes
+     ========================================================================== */
+  var SPHERE_PAL = {
+    BL: ["#9ad0ff", "#2b7bbf", "#123557"],
+    GR: ["#8ef5d3", "#26a07b", "#104636"],
+    OR: ["#ffb68e", "#c05a2e", "#54220d"],
+    YE: ["#fff4b5", "#e8c84a", "#6b5913"],
+    PK: ["#ffabd0", "#d4568a", "#611b37"],
+    MP: ["#ffd4e5", "#ff6b9d", "#751a3e"],
+    VI: ["#dbc8ff", "#a07be8", "#422970"],
+    GY: ["#d0d4ca", "#7b8076", "#2c302b"]
+  };
+
+  function vnorm(v)   { var m = Math.hypot(v[0], v[1], v[2]); return [v[0] / m, v[1] / m, v[2] / m]; }
+  function vadd(a,b,s){ return [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]; }
+  function cross(a,b) { return [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]]; }
+
+  function create3DViewport(canvasId, playId, resetId, renderScene) {
+    var cv = document.getElementById(canvasId), ctx = cv.getContext("2d");
+    var st = { yaw: -0.34, pitch: 0.18, tYaw: -0.34, tPitch: 0.18, playing: true, dragging: false, lx: 0, ly: 0, tAnim: 0, autoSw: true, W: 640, H: 410 };
+
+    function resize() {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var cw = cv.clientWidth || 640, ch = cv.clientHeight || 410;
+      st.W = cw; st.H = ch;
+      cv.width = Math.round(cw * dpr);
+      cv.height = Math.round(ch * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    window.addEventListener("resize", resize);
+
+    cv.addEventListener("pointerdown", function (e) {
+      st.dragging = true; st.autoSw = false; st.lx = e.clientX; st.ly = e.clientY;
+      cv.setPointerCapture(e.pointerId);
+    });
+    cv.addEventListener("pointermove", function (e) {
+      if (!st.dragging) return;
+      st.tYaw += (e.clientX - st.lx) * 0.008;
+      st.tPitch = Math.max(-0.85, Math.min(0.95, st.tPitch + (e.clientY - st.ly) * 0.007));
+      st.lx = e.clientX; st.ly = e.clientY;
+    });
+    cv.addEventListener("pointerup",     function () { st.dragging = false; });
+    cv.addEventListener("pointercancel", function () { st.dragging = false; });
+
+    var pBtn = document.getElementById(playId), rBtn = document.getElementById(resetId);
+    pBtn.onclick = function () { st.playing = !st.playing; pBtn.innerHTML = st.playing ? "&#9208;" : "&#9654;"; };
+    rBtn.onclick = function () { st.tYaw = -0.34; st.tPitch = 0.18; st.autoSw = true; };
+
+    function draw() {
+      ctx.clearRect(0, 0, st.W, st.H);
+      var cy = Math.cos(st.yaw), sy = Math.sin(st.yaw), cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
+      var scale = Math.min(st.W * 0.21, st.H * 0.33), cx = st.W * 0.5, cy0 = st.H * 0.54, D = 5.4;
+
+      function proj(p) {
+        var x1 = p[0] * cy + p[2] * sy, z1 = -p[0] * sy + p[2] * cy;
+        var y2 = p[1] * cp - z1 * sp, z2 = p[1] * sp + z1 * cp;
+        var sc = D / (D - z2);
+        return { x: cx + x1 * scale * sc, y: cy0 - y2 * scale * sc, sc: sc, z: z2 };
+      }
+      function line3(a, b, col, w, dash, op) {
+        var A = proj(a), B = proj(b);
+        ctx.save();
+        ctx.strokeStyle = col; ctx.lineWidth = w || 1.2; ctx.globalAlpha = op == null ? 1 : op; ctx.lineCap = "round";
+        if (dash) ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+        ctx.restore();
+      }
+      function poly3(pts, fill, stroke, w) {
+        var ps = pts.map(proj);
+        ctx.save(); ctx.beginPath();
+        ps.forEach(function (p, i) { i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); });
+        ctx.closePath();
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = w || 1; ctx.stroke(); }
+        ctx.restore();
+      }
+
+      var queue = [];
+      function pushBone(a, b, col, w, dash, op) {
+        var A = proj(a), B = proj(b);
+        queue.push({
+          z: (A.z + B.z) * 0.5,
+          fn: function () {
+            if (!dash) {
+              ctx.save();
+              ctx.strokeStyle = "#111311"; ctx.lineWidth = (w * A.sc) + 2.4; ctx.lineCap = "round"; ctx.globalAlpha = 0.82;
+              ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+              ctx.restore();
+            }
+            ctx.save();
+            ctx.strokeStyle = col; ctx.lineWidth = w * ((A.sc + B.sc) * 0.5); ctx.lineCap = "round"; ctx.globalAlpha = op == null ? 1 : op;
+            if (dash) ctx.setLineDash([4, 4]);
+            ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+            ctx.restore();
+          }
+        });
+      }
+      function pushSph(p, r, palKey) {
+        var A = proj(p), R = r * A.sc, c = SPHERE_PAL[palKey];
+        queue.push({
+          z: A.z + 0.02,
+          fn: function () {
+            var grad = ctx.createRadialGradient(A.x - R * 0.32, A.y - R * 0.32, R * 0.08, A.x, A.y, R);
+            grad.addColorStop(0, c[0]); grad.addColorStop(0.55, c[1]); grad.addColorStop(1, c[2]);
+            ctx.save();
+            ctx.fillStyle = grad; ctx.strokeStyle = "#0d0f0d"; ctx.lineWidth = 0.9;
+            ctx.beginPath(); ctx.arc(A.x, A.y, R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.restore();
+          }
+        });
+      }
+
+      renderScene(ctx, st, { proj: proj, line3: line3, poly3: poly3, pushBone: pushBone, pushSph: pushSph, q: queue });
+      queue.sort(function (x, y) { return x.z - y.z; });
+      queue.forEach(function (it) { it.fn(); });
+    }
+
+    return { st: st, draw: draw };
+  }
+
+  /* Shared 3D Box + Back-Bottom-Left X/Y/Z Axis Triad */
+  function drawShoulderBoxAndBackAxes(g, bx0, bx1, by0, by1, bz0, bz1) {
+    var C = [
+      [bx0, by0, bz0], [bx1, by0, bz0], [bx1, by1, bz0], [bx0, by1, bz0],
+      [bx0, by0, bz1], [bx1, by0, bz1], [bx1, by1, bz1], [bx0, by1, bz1]
+    ];
+    g.poly3([C[0], C[1], C[5], C[4]], "rgba(43,123,191,0.05)", "rgba(43,123,191,0.20)", 1);
+    for (var gx = -0.6; gx <= 0.61; gx += 0.3) g.line3([gx, by0, bz0], [gx, by0, bz1], "rgba(143,143,134,0.11)", 0.9, 1);
+    for (var gz = -0.2; gz <= 0.61; gz += 0.22) g.line3([bx0, by0, gz], [bx1, by0, gz], "rgba(143,143,134,0.11)", 0.9, 1);
+    [[0,1], [1,2], [2,3], [3,0]].forEach(function (e) { g.line3(C[e[0]], C[e[1]], "rgba(143,143,134,0.16)", 1, 1); });
+    [[0,4], [1,5], [2,6], [3,7]].forEach(function (e) { g.line3(C[e[0]], C[e[1]], "rgba(143,143,134,0.22)", 1, 1); });
+    [[4,5], [5,6], [6,7], [7,4]].forEach(function (e) { g.line3(C[e[0]], C[e[1]], "rgba(143,143,134,0.32)", 1.15, 0); });
+
+    /* Back-bottom-left corner triad (+x right, +y up, +z forward along box edge) */
+    var axO = [bx0, by0, bz0];
+    g.pushBone(axO, [bx0 + 0.48, by0, bz0], "#e8c84a", 2.8, 0, 0.92);
+    g.pushBone(axO, [bx0, by0 + 0.48, bz0], "#2b7bbf", 2.8, 0, 0.92);
+    g.pushBone(axO, [bx0, by0, bz0 + 0.48], "#d4568a", 2.8, 0, 0.92);
+    g.pushSph(axO, 4.0, "GY");
+  }
+
+  /* Slide 07 Scene: Recognition Rig (16-pt hands, rounded face oval, back-corner axes) */
+  var rigTrain = create3DViewport("sk", "sk-play", "sk-reset", function (ctx, st, g) {
+    var t = st.tAnim, br = Math.sin(t * 1.4) * 0.015, hw = Math.sin(t * 1.1) * 0.04, tw = Math.sin(t * 0.65) * 0.04;
+    drawShoulderBoxAndBackAxes(g, -0.92, 0.92, -1.08, 1.30, -0.40, 0.68);
+
+    var orig  = [0, 0, 0], shL = [-0.47, 0, 0.09 + tw], shR = [0.47, 0, -0.09 - tw];
+    var chest = [0, -0.34, 0], waist = [0, -0.92, 0];
+    var elL   = [-0.68, -0.50 + br, 0.18], elR = [0.68, -0.46 - br, 0.08];
+    var wrL   = [-0.72, -0.02 + hw, 0.52], wrR = [0.76, 0.08 - hw * 0.8, 0.46];
+
+    var fHead = [0, 1.12, 0.18], chin = [0, 0.40, 0.14];
+    var earL  = [-0.32, 0.80, -0.04], earR = [0.32, 0.80, -0.04];
+    var eyeL  = [-0.12, 0.88, 0.22], eyeR = [0.12, 0.88, 0.22];
+    var lipU  = [0, 0.62, 0.24], lipD = [0, 0.52 + Math.abs(hw) * 0.2, 0.23];
+    var mL    = [-0.10, 0.57, 0.20], mR = [0.10, 0.57, 0.20];
+
+    g.q.push({
+      z: g.proj([0, 0.76, 0.08]).z - 0.01,
+      fn: function () {
+        ctx.save();
+        ctx.strokeStyle = "rgba(212,86,138,0.42)"; ctx.lineWidth = 1.2; ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        for (var i = 0; i <= 36; i++) {
+          var ang = i / 36 * Math.PI * 2;
+          var pt = [0.32 * Math.cos(ang), 0.76 + 0.36 * Math.sin(ang), 0.16 - 0.20 * Math.pow(Math.cos(ang), 2)];
+          var P = g.proj(pt);
+          i ? ctx.lineTo(P.x, P.y) : ctx.moveTo(P.x, P.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+
+    g.pushBone(chin, orig, "#6b7068", 1.4, 1, 0.7);
+    g.pushBone(orig, waist, "#a07be8", 1.6, 1, 0.75);
+    g.pushBone(shL, shR, "#2b7bbf", 3.0);
+    g.pushBone(shL, elL, "#2b7bbf", 2.8); g.pushBone(elL, wrL, "#2b7bbf", 2.8);
+    g.pushBone(shR, elR, "#2b7bbf", 2.8); g.pushBone(elR, wrR, "#2b7bbf", 2.8);
+
+    [shL, shR, elL, elR].forEach(function (p) { g.pushSph(p, 6.2, "BL"); });
+    [fHead, chin, earL, earR, eyeL, eyeR].forEach(function (p) { g.pushSph(p, 4.4, "PK"); });
+    [lipU, lipD, mL, mR].forEach(function (p) { g.pushSph(p, 3.5, "MP"); });
+    g.pushBone(lipU, lipD, "#ff6b9d", 1.5, 1, 0.9);
+    g.pushBone(mL, mR, "#ff6b9d", 1.5, 1, 0.9);
+    g.pushSph(orig, 4.8, "YE"); g.pushSph(chest, 5.0, "VI"); g.pushSph(waist, 5.0, "VI");
+
+    function addHand16(wr, palKey, side) {
+      var u = vnorm([side, 0.05, -0.24]), v = vnorm([-0.08 * side, 0.94, 0.28]), n = vnorm(cross(v, u));
+      if (n[2] < 0) n = [-n[0], -n[1], -n[2]];
+      var specs = [
+        { su:  0.14, sv: 0.10, l1: 0.08, l2: 0.07, c: 0.06, ang:  0.62 },
+        { su:  0.10, sv: 0.22, l1: 0.12, l2: 0.09, c: 0.05, ang:  0.16 },
+        { su:  0.02, sv: 0.24, l1: 0.14, l2: 0.10, c: 0.06, ang:  0.02 },
+        { su: -0.06, sv: 0.22, l1: 0.12, l2: 0.09, c: 0.07, ang: -0.11 },
+        { su: -0.14, sv: 0.18, l1: 0.09, l2: 0.07, c: 0.09, ang: -0.24 }
+      ];
+      var bases = [], mids = [], tips = [];
+      specs.forEach(function (f, idx) {
+        var curl = f.c + Math.sin(t * 1.5 + idx * 0.45) * 0.025;
+        var b = vadd(vadd(wr, u, f.su), v, f.sv);
+        var dir = vnorm([v[0] + u[0] * f.ang, v[1] + u[1] * f.ang, v[2] + curl * 0.55]);
+        var m = vadd(vadd(b, dir, f.l1), n, curl * 0.35);
+        var tip = vadd(vadd(m, dir, f.l2), n, curl * 0.75);
+        bases.push(b); mids.push(m); tips.push(tip);
+      });
+      var pc = vadd(wr, v, 0.13), hex = palKey === "GR" ? "#26a07b" : "#c05a2e";
+      g.q.push({
+        z: g.proj(pc).z - 0.02,
+        fn: function () {
+          g.poly3(
+            [wr, bases[0], bases[1], bases[2], bases[3], bases[4]],
+            palKey === "GR" ? "rgba(38,160,123,0.20)" : "rgba(192,90,46,0.20)",
+            palKey === "GR" ? "rgba(38,160,123,0.55)" : "rgba(192,90,46,0.55)",
+            1.1
+          );
+        }
+      });
+      for (var i = 0; i < 5; i++) {
+        g.pushBone(wr, bases[i], hex, 1.6);
+        g.pushBone(bases[i], mids[i], hex, 1.7);
+        g.pushBone(mids[i], tips[i], hex, 1.5);
+        g.pushSph(bases[i], 3.1, palKey);
+        g.pushSph(mids[i], 3.3, "YE");
+        g.pushSph(tips[i], 3.0, palKey);
+      }
+      g.pushSph(wr, 5.0, palKey);
+    }
+    addHand16(wrL, "GR", -1);
+    addHand16(wrR, "OR",  1);
+  });
+
+  /* Slide 08 Scene: Avatar Rig inside identical 3D box + back-corner axes */
+  var rigAvatar = create3DViewport("sk-av", "av-play", "av-reset", function (ctx, st, g) {
+    var t = st.tAnim, hw = Math.sin(t * 1.2) * 0.045, mouthOpen = 0.04 + Math.abs(Math.sin(t * 1.7)) * 0.055;
+    var headNod = Math.sin(t * 0.9) * 0.04;
+
+    drawShoulderBoxAndBackAxes(g, -0.92, 0.92, -1.08, 1.30, -0.40, 0.68);
+
+    /* Static Torso Mesh (0 tracked pts) */
+    var shL = [-0.47, 0, 0], shR = [0.47, 0, 0], throat = [0, 0.16, 0.03];
+    var tHipL = [-0.28, -0.92, 0], tHipR = [0.28, -0.92, 0];
+    var tChestL = [-0.38, -0.34, 0.06], tChestR = [0.38, -0.34, 0.06];
+    g.q.push({
+      z: g.proj([0, -0.45, 0]).z - 0.08,
+      fn: function () {
+        g.poly3([shL, shR, tHipR, tHipL], "rgba(143,143,134,0.06)", "rgba(143,143,134,0.28)", 1.1);
+        g.line3(tChestL, tChestR, "rgba(143,143,134,0.18)", 1, 1);
+        g.line3(shL, tChestL, "rgba(143,143,134,0.18)", 1, 1);
+        g.line3(shR, tChestR, "rgba(143,143,134,0.18)", 1, 1);
+        g.line3([0, 0, 0], [0, -0.92, 0], "rgba(143,143,134,0.18)", 1, 1);
+      }
+    });
+
+    /* Shoulders + Elbows (4 pts, pose.npy) */
+    var elL = [-0.70, -0.48 + hw * 0.4, 0.18], elR = [0.70, -0.44 - hw * 0.4, 0.12];
+    var wrL = [-0.72,  0.02 + hw, 0.50],       wrR = [0.74,  0.10 - hw * 0.7, 0.44];
+    g.pushBone(shL, shR, "#6e736b", 2.4);
+    g.pushBone(shL, elL, "#2b7bbf", 2.8); g.pushBone(elL, wrL, "#2b7bbf", 2.8);
+    g.pushBone(shR, elR, "#2b7bbf", 2.8); g.pushBone(elR, wrR, "#2b7bbf", 2.8);
+    [shL, shR, elL, elR].forEach(function (p) { g.pushSph(p, 6.2, "BL"); });
+
+    /* Derived Throat / Head Pivot */
+    g.pushBone([0, 0, 0], throat, "#e8c84a", 1.8, 1, 0.85);
+    g.pushBone(throat, [0, 0.40, 0.14 + headNod], "#e8c84a", 1.8, 1, 0.85);
+    g.pushSph(throat, 5.2, "YE");
+
+    /* Face (19 pts + 2 pink inner lips 13,14 = 21 pts, face.npy) */
+    var fCenter = [0, 0.78, 0.15 + headNod];
+    var facePts19 = [];
+    for (var i = 0; i < 12; i++) {
+      var a = i / 12 * Math.PI * 2;
+      facePts19.push([0.30 * Math.sin(a), fCenter[1] + 0.36 * Math.cos(a), fCenter[2] - 0.10 * Math.pow(Math.sin(a), 2)]);
+    }
+    facePts19.push(
+      [-0.15, 0.92, fCenter[2] + 0.06], [-0.07, 0.92, fCenter[2] + 0.08],
+      [ 0.07, 0.92, fCenter[2] + 0.08], [ 0.15, 0.92, fCenter[2] + 0.06],
+      [ 0.00, 0.76, fCenter[2] + 0.11], [-0.09, 0.58, fCenter[2] + 0.05], [0.09, 0.58, fCenter[2] + 0.05]
+    );
+    g.q.push({
+      z: g.proj(fCenter).z - 0.01,
+      fn: function () {
+        ctx.save();
+        ctx.strokeStyle = "rgba(212,86,138,0.42)"; ctx.lineWidth = 1.15; ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        for (var j = 0; j <= 12; j++) {
+          var P = g.proj(facePts19[j % 12]);
+          j ? ctx.lineTo(P.x, P.y) : ctx.moveTo(P.x, P.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+    facePts19.forEach(function (p) { g.pushSph(p, 3.2, "PK"); });
+
+    var lip13 = [0, 0.61 + mouthOpen * 0.45, fCenter[2] + 0.09];
+    var lip14 = [0, 0.55 - mouthOpen * 0.55, fCenter[2] + 0.09];
+    g.pushBone(lip13, lip14, "#ff6b9d", 2.0, 0, 0.95);
+    g.pushSph(lip13, 4.2, "MP");
+    g.pushSph(lip14, 4.2, "MP");
+
+    /* 21-point Articulated Hands (hands.npy) */
+    function addHand21(wr, palKey, side) {
+      var u = vnorm([side, 0.05, -0.24]), v = vnorm([-0.08 * side, 0.94, 0.28]), n = vnorm(cross(v, u));
+      if (n[2] < 0) n = [-n[0], -n[1], -n[2]];
+      var specs = [
+        { su:  0.12, sv: 0.06, l1: 0.06, l2: 0.06, l3: 0.05, c: 0.05, ang:  0.65 },
+        { su:  0.10, sv: 0.20, l1: 0.08, l2: 0.07, l3: 0.05, c: 0.05, ang:  0.16 },
+        { su:  0.02, sv: 0.22, l1: 0.09, l2: 0.08, l3: 0.06, c: 0.06, ang:  0.02 },
+        { su: -0.06, sv: 0.20, l1: 0.08, l2: 0.07, l3: 0.05, c: 0.07, ang: -0.11 },
+        { su: -0.14, sv: 0.17, l1: 0.06, l2: 0.06, l3: 0.04, c: 0.08, ang: -0.24 }
+      ];
+      var mcps = [], pips = [], dips = [], tips = [];
+      specs.forEach(function (f, idx) {
+        var curl = f.c + Math.sin(t * 1.6 + idx * 0.45) * 0.028;
+        var j1 = vadd(vadd(wr, u, f.su), v, f.sv);
+        var d1 = vnorm([v[0] + u[0] * f.ang, v[1] + u[1] * f.ang, v[2] + curl * 0.35]);
+        var j2 = vadd(vadd(j1, d1, f.l1), n, curl * 0.25);
+        var j3 = vadd(vadd(j2, d1, f.l2), n, curl * 0.55);
+        var j4 = vadd(vadd(j3, d1, f.l3), n, curl * 0.85);
+        mcps.push(j1); pips.push(j2); dips.push(j3); tips.push(j4);
+      });
+      var pc = vadd(wr, v, 0.12), hex = palKey === "GR" ? "#26a07b" : "#c05a2e";
+      g.q.push({
+        z: g.proj(pc).z - 0.02,
+        fn: function () {
+          g.poly3(
+            [wr, mcps[0], mcps[1], mcps[2], mcps[3], mcps[4]],
+            palKey === "GR" ? "rgba(38,160,123,0.20)" : "rgba(192,90,46,0.20)",
+            palKey === "GR" ? "rgba(38,160,123,0.55)" : "rgba(192,90,46,0.55)",
+            1.1
+          );
+        }
+      });
+      for (var i = 0; i < 5; i++) {
+        g.pushBone(wr, mcps[i], hex, 1.5);
+        g.pushBone(mcps[i], pips[i], hex, 1.6);
+        g.pushBone(pips[i], dips[i], hex, 1.5);
+        g.pushBone(dips[i], tips[i], hex, 1.4);
+        [mcps[i], pips[i], dips[i], tips[i]].forEach(function (pt) { g.pushSph(pt, 2.9, palKey); });
+      }
+      g.pushSph(wr, 5.0, palKey);
+    }
+    addHand21(wrL, "GR", -1);
+    addHand21(wrR, "OR",  1);
+  });
+
+  function renderLoop() {
+    [rigTrain, rigAvatar].forEach(function (rig) {
+      var s = rig.st;
+      if (s.playing) {
+        s.tAnim += 0.025;
+        if (s.autoSw && !s.dragging) s.tYaw = -0.34 + Math.sin(s.tAnim * 0.42) * 0.16;
+      }
+      s.yaw += (s.tYaw - s.yaw) * 0.14;
+      s.pitch += (s.tPitch - s.pitch) * 0.14;
+      rig.draw();
+    });
+    requestAnimationFrame(renderLoop);
+  }
+  renderLoop();
+
+  /* ==========================================================================
+     4. Presentation Deck Navigation
+     ========================================================================== */
+  var slides = [].slice.call(document.querySelectorAll(".slide"));
+  var dots   = [].slice.call(document.querySelectorAll(".deck-nav a"));
+  var badge  = document.getElementById("deck-badge");
+  var curIdx = 0;
+
+  function setActiveSlide(i) {
+    curIdx = i;
+    dots.forEach(function (d, idx) { d.classList.toggle("act", idx === i); });
+    badge.textContent = ("0" + (i + 1)).slice(-2) + " / " + ("0" + slides.length).slice(-2);
+  }
+
+  if ("IntersectionObserver" in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting && en.intersectionRatio >= 0.45) {
+          var idx = slides.indexOf(en.target);
+          if (idx >= 0) setActiveSlide(idx);
+        }
+      });
+    }, { threshold: [0.45] });
+    slides.forEach(function (sl) { io.observe(sl); });
+  }
+  setActiveSlide(0);
+
+  window.addEventListener("keydown", function (e) {
+    if (e.target && /INPUT|TEXTAREA|BUTTON/.test(e.target.tagName)) return;
+    if (e.key === "ArrowDown" || e.key === "PageDown" || e.key === " ") {
+      e.preventDefault();
+      slides[Math.min(slides.length - 1, curIdx + 1)].scrollIntoView({ behavior: "smooth" });
+    } else if (e.key === "ArrowUp" || e.key === "PageUp") {
+      e.preventDefault();
+      slides[Math.max(0, curIdx - 1)].scrollIntoView({ behavior: "smooth" });
+    }
+  });
+})();
+</script>
+</body>
+</html>

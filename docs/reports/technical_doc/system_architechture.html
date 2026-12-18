@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="WBSL Bridge Release 1.0 Existing System Architecture: Sign-to-Text (98 features, BiLSTM 4-TTA + part-DTW, Bengali NLG, TTS router), Text-to-Sign (HIMA STT, matcher/LLM planner, 3D R3F avatar), live evaluation, and roadmap.">
+<title>WBSL Bridge — Release 1.0 (Existing System)</title>
+<style>
+  /* --- Midnight Navy & Sapphire Theme --- */
+  :root {
+    --bg: #070b12;
+    --panel: #0d1420;
+    --panel2: #111a29;
+    --line: #1c293d;
+    --text: #edf2f7;
+    --muted: #8b9bb4;
+    --accent: #38bdf8;
+    --accent2: #818cf8;
+  }
+  * { box-sizing: border-box; }
+  html {
+    background: var(--bg);
+    color: var(--text);
+    -webkit-font-smoothing: antialiased;
+    scroll-snap-type: y proximity;
+    scroll-behavior: smooth;
+  }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 620px at 50% -10%, #101f36 0%, var(--bg) 66%);
+    font: 14.5px/1.45 "Trebuchet MS", "Segoe UI", system-ui, sans-serif;
+  }
+
+  /* --- Presentation Slides --- */
+  .slide {
+    min-height: 100vh;
+    width: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 26px 52px 26px 28px;
+    scroll-snap-align: start;
+    border-bottom: 1px solid rgba(56, 189, 248, .06);
+  }
+  .inner { max-width: 1200px; width: 100%; margin: 0 auto; }
+  .kicker {
+    font-size: 11px;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--accent);
+    font-weight: 700;
+    margin-bottom: 4px;
+  }
+  h1 { margin: 0 0 8px; font: 700 36px/1.12 Georgia, serif; color: #f8fafc; }
+  h2 { margin: 0 0 14px; font: 700 22px/1.2 Georgia, serif; border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+  h3 { margin: 0 0 8px; font: 700 14.5px/1.2 Georgia, serif; color: #dbeafe; }
+  .sub { color: var(--muted); margin: 0 0 18px; font-size: 14px; max-width: 90ch; }
+  .foot { color: var(--muted); font-size: 12px; margin: 10px 0 0; max-width: 96ch; }
+
+  /* --- Diagram Panels & 3D Viewports --- */
+  .wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
+  svg, canvas {
+    width: 100%;
+    height: auto;
+    display: block;
+    background: #0a1019;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  .slide svg { max-height: 68vh; }
+  #s3 svg { max-height: 64vh; }
+  #s5 svg { max-height: 58vh; }
+  canvas.sk3d { height: min(54vh, 430px); cursor: grab; touch-action: none; }
+  canvas.sk3d:active { cursor: grabbing; }
+  svg text { font-family: "Trebuchet MS", "Segoe UI", system-ui, sans-serif; }
+
+  /* --- Legends & 3D Controls --- */
+  .leg {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 14px;
+    font-size: 12px;
+    color: #b8c7dc;
+    margin: 8px 4px 0;
+  }
+  .leg i {
+    display: inline-block;
+    width: 10px;
+    height: 10px;
+    border-radius: 3px;
+    margin-right: 5px;
+    vertical-align: -1px;
+  }
+  .sk-ctrl { margin-left: auto; display: flex; gap: 6px; }
+  .sk-ctrl button {
+    background: #121c2d;
+    color: #cbd5e1;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 2px 9px;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    line-height: 1.2;
+  }
+  .sk-ctrl button:hover { border-color: var(--accent); color: #fff; }
+
+  /* --- Grids, Cards & Tables --- */
+  .ov    { display: grid; grid-template-columns: 2.15fr 1fr; gap: 14px; align-items: stretch; }
+  .two   { display: grid; grid-template-columns: 1.2fr 1fr;  gap: 14px; align-items: start; }
+  .cols  { display: grid; grid-template-columns: 1fr 1fr;     gap: 14px; align-items: start; }
+  .three { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; align-items: start; }
+  .cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 11px; }
+  .four  { display: grid; grid-template-columns: repeat(4, 1fr); gap: 11px; }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 14px;
+  }
+  .card b { display: block; font-size: 13.5px; margin-bottom: 3px; color: #f1f5f9; }
+  .card span { color: var(--muted); font-size: 12px; line-height: 1.4; display: block; }
+  .kpi b { font-size: 22px; color: var(--accent); font-family: Georgia, serif; }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  th, td { text-align: left; padding: 5.5px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tr:last-child td { border-bottom: none; }
+  th { color: var(--muted); font-size: 11.5px; background: rgba(56, 189, 248, .04); }
+  td:first-child { white-space: nowrap; }
+  .num td:nth-child(2) { color: #fde68a; white-space: nowrap; }
+
+  /* --- Deck Navigation --- */
+  .hint { margin-top: 16px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 10px; }
+  .hint kbd { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 6px; font-size: 11px; color: #cbd5e1; }
+  .deck-nav {
+    position: fixed;
+    right: 16px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    z-index: 20;
+  }
+  .deck-nav a {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #1a273b;
+    border: 1px solid #334a6b;
+    display: block;
+    transition: transform .18s, background .18s;
+  }
+  .deck-nav a:hover { background: #7dd3fc; transform: scale(1.25); }
+  .deck-nav a.act { background: var(--accent); border-color: #bae6fd; transform: scale(1.35); }
+  .deck-badge {
+    position: fixed;
+    right: 16px;
+    bottom: 14px;
+    background: rgba(13, 20, 32, .9);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 11.5px;
+    color: var(--muted);
+    z-index: 20;
+    backdrop-filter: blur(6px);
+  }
+
+  @media (max-width: 960px) {
+    .slide { padding: 24px 16px; }
+    .ov, .two, .cols, .three, .four { grid-template-columns: 1fr; }
+    .slide svg { max-height: none; }
+  }
+  @media (max-width: 900px) { .cards { grid-template-columns: 1fr 1fr; } }
+  @media (max-width: 700px) { .deck-nav { display: none; } }
+</style>
+</head>
+<body>
+
+<nav class="deck-nav" aria-label="Slide navigation">
+  <a href="#s1" title="1. Release 1.0 Overview &amp; Research Gaps"></a>
+  <a href="#s2" title="2. System Overview (Sign-to-Text &amp; Text-to-Sign)"></a>
+  <a href="#s3" title="3. Continuous Detection &amp; Hybrid Recognition"></a>
+  <a href="#s4" title="4. SignNet BiLSTM ONNX &amp; Training Pipeline"></a>
+  <a href="#s5" title="5. Part-by-Part DTW Verification"></a>
+  <a href="#s6" title="6. 98-Feature 3D Data Contract"></a>
+  <a href="#s7" title="7. 3D Avatar Rig (Release 1.0)"></a>
+  <a href="#s8" title="8. Live Evaluation &amp; Honest Limitations"></a>
+  <a href="#s9" title="9. Tech Stack, Quality Gates, Team &amp; Roadmap"></a>
+</nav>
+<div class="deck-badge" id="deck-badge">01 / 09</div>
+
+<main>
+  <!-- Slide 01: Title, Academic Context & Research Gaps -->
+  <section class="slide" id="s1">
+    <div class="inner">
+      <div class="kicker">01 / 09 &mdash; Existing System · Release 1.0 (12 Dec 2026)</div>
+      <h1>WBSL Bridge — Release 1.0 System Architecture</h1>
+      <p class="sub"><b>Academic Title:</b> WBSL Bridge: Intent-Aware Bidirectional Sign Language Communication for the Deaf Community of West Bengal with Unknown Sign Handling and Community-Driven Growth. Built at CSE, Cooch Behar Government Engineering College (2026).</p>
+
+      <div class="cards" style="margin-bottom:12px">
+        <div class="card"><b>Regional Void (G4, G15)</b><span>WBSL &ne; ISL &ne; BdSL (Johnson &amp; Johnson, 2016). Existing tech targets Dhaka BdSL or Delhi ISL; prior WB resource was ~170 Wikisigns entries.</span></div>
+        <div class="card"><b>61-Class Continuous Dataset</b><span>Built the WBSL Data Collector tool and field survey to gather the first continuous WBSL/ISL/BdSL dataset in West Bengal.</span></div>
+        <div class="card"><b>CPU-Only Hybrid Recognition</b><span>BiLSTM ONNX (64&times;98 raw features) + part-robust DTW runs on budget CPU hardware without GPU or cloud dependency.</span></div>
+        <div class="card"><b>Constrained Bengali NLG (G6, G7)</b><span>Strict prompt preserves subject, tense, negation, and question scope; streamed SSE Bengali output + emotion context.</span></div>
+        <div class="card"><b>Bidirectional Workflows (G10)</b><span>Separate user-selected flows: Sign &rarr; Bengali Speech (TTS) and Bengali/English Speech or Text &rarr; 3D Avatar.</span></div>
+        <div class="card"><b>Landmark-Only Privacy</b><span>Active recognition transmits 3D coordinates (not video); optional emotion snapshots throttled &ge;5 s, 480 px, &le;1 MB.</span></div>
+      </div>
+
+      <table>
+        <tr><th>Principle (Release 1.0)</th><th>Implementation</th></tr>
+        <tr><td>Never stop the live loop</td><td>33 ms capture, worker inference, rule engine, and async queue fully decoupled; recognition errors never stall detection.</td></tr>
+        <tr><td>Train / serve parity</td><td>Single 98-feature shoulder-box contract asserted at training import; normalisation &amp; hand gating baked inside ONNX graph.</td></tr>
+        <tr><td>Selectable, explicit AI</td><td>AI_MODE (local/cloud LLM), STT (HIMA ONNX / ElevenLabs Scribe), TTS_MODE (local BanglaTTS / Edge / ElevenLabs v3) — zero silent fallback.</td></tr>
+      </table>
+      <div class="hint">Navigate slides: <kbd>&uarr;</kbd> <kbd>&darr;</kbd> <kbd>Space</kbd> or scroll</div>
+    </div>
+  </section>
+
+  <!-- Slide 02: End-to-End System Overview -->
+  <section class="slide" id="s2">
+    <div class="inner">
+      <div class="kicker">02 / 09 &mdash; End-to-End Architecture</div>
+      <h2>System overview: Sign-to-Text &amp; Text-to-Sign (Release 1.0)</h2>
+      <div class="ov">
+        <div class="wrap">
+          <h3>Sign-to-Text (Worker &rarr; Rules &rarr; Hybrid DL+DTW &rarr; NLG &rarr; TTS)</h3>
+          <svg id="d1a" viewBox="0 0 760 850" role="img" aria-label="Release 1.0 Sign-to-Text pipeline from webcam or WebRTC phone camera through Holistic worker, Rule Engine, build_clip2, BiLSTM + Part-DTW, Gloss UI, Bengali NLG, TTS router, and Training Zone"></svg>
+          <div class="leg">
+            <span><i style="background:#38bdf8"></i>Client, WebRTC &amp; Worker</span>
+            <span><i style="background:#fbbf24"></i>Rules, NLG &amp; TTS Router</span>
+            <span><i style="background:#f97316"></i>Clip Repair &amp; Part-DTW</span>
+            <span><i style="background:#14b8a6"></i>BiLSTM, Gloss UI &amp; local TTS</span>
+            <span><i style="background:#a78bfa"></i>Fusion, Emotion &amp; Training</span>
+          </div>
+        </div>
+        <div class="wrap">
+          <h3>Text/Speech-to-Sign (3D Avatar)</h3>
+          <svg id="d1b" viewBox="0 0 360 850" role="img" aria-label="Release 1.0 reverse pipeline: Microphone 5s WAV -> Silero VAD + HIMA INT8 / ElevenLabs -> Textarea -> Offline Matcher or LLM Gloss Planner -> 3D R3F Avatar"></svg>
+          <div class="leg">
+            <span><i style="background:#38bdf8"></i>Mic, STT &amp; 3D R3F Avatar</span>
+            <span><i style="background:#818cf8"></i>Textarea Input</span>
+            <span><i style="background:#fbbf24"></i>Matcher / LLM Planner</span>
+            <span><i style="background:#14b8a6"></i>Learn Signs &amp; Avatar Arrays</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 03: Continuous Detection & Hybrid Recognition -->
+  <section class="slide" id="s3">
+    <div class="inner">
+      <div class="kicker">03 / 09 &mdash; Live Detection &amp; Hybrid Recognition</div>
+      <h2>Sign-to-Text continuous detection &amp; recognition pipeline</h2>
+      <div class="wrap">
+        <svg id="d2" viewBox="0 0 940 450" role="img" aria-label="33ms ImageBitmap capture, Web Worker enhancement and hand rescue, Rule Engine IDLE/RECORDING/FINALIZE, build_clip2 repair ladder, and BiLSTM 4-TTA + Part-DTW hybrid"></svg>
+        <div class="leg">
+          <span><i style="background:#38bdf8"></i>Capture &amp; Browser Worker</span>
+          <span><i style="background:#fbbf24"></i>Rule Engine &amp; Queue</span>
+          <span><i style="background:#14b8a6"></i>DL (BiLSTM 4-TTA)</span>
+          <span><i style="background:#f97316"></i>Part-DTW &amp; Repair</span>
+          <span><i style="background:#a78bfa"></i>Hybrid Decision &amp; Gloss UI</span>
+        </div>
+      </div>
+      <p class="foot">Rule engine thresholds: start = either wrist above waist (&gt;0.05 sw, vis &ge;0.5); end = both down (&gt;0.18 sw, 1 frame) or 2–6 s inactivity (RMS movement refreshed) or 6000 ms hard cap; 250 ms tracking-loss grace; 1000 ms min submission guard; 6-frame release latch.</p>
+    </div>
+  </section>
+
+  <!-- Slide 04: BiLSTM SignNet & Training Lifecycle -->
+  <section class="slide" id="s4">
+    <div class="inner">
+      <div class="kicker">04 / 09 &mdash; Deep Learning Model &amp; Training</div>
+      <h2>SignNet BiLSTM ONNX &amp; model lifecycle</h2>
+      <div class="two">
+        <div class="wrap">
+          <svg id="d4" viewBox="0 0 540 540" role="img" aria-label="SignNet ONNX graph: raw (batch,64,98) -> baked mean/std & hand-gate buffers -> 2x128 BiLSTM -> LayerNorm -> masked attention -> dropout 0.3 -> 61 logits"></svg>
+          <div class="leg">
+            <span><i style="background:#14b8a6"></i>BiLSTM Backbone</span>
+            <span><i style="background:#a78bfa"></i>Baked Preprocessor &amp; Attention</span>
+            <span><i style="background:#fbbf24"></i>ONNX Verification Gate</span>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <table>
+            <tr><th>Training Component</th><th>Release 1.0 Value</th></tr>
+            <tr><td>Input tensor</td><td><code>(batch, 64, 98)</code> float32 raw</td></tr>
+            <tr><td>Preprocessing</td><td>Train-only mean/std + hand-gate buffers baked in ONNX</td></tr>
+            <tr><td>Backbone</td><td>BiLSTM 2 &times; 128 bidirectional + LayerNorm</td></tr>
+            <tr><td>Pooling &amp; reg</td><td>Active-frame masked attention + dropout 0.3</td></tr>
+            <tr><td>Optimiser</td><td>AdamW (lr 2e-3, wd 1e-2), OneCycle, clip 1.0</td></tr>
+            <tr><td>Schedule</td><td>Batch 32, &le;15 epochs, early-stop 10, seed 42</td></tr>
+            <tr><td>Loss &amp; split</td><td>Label smoothing 0.1; 20% video split (min 2/class)</td></tr>
+            <tr><td>Augmentation</td><td>&times;4/epoch: crop &le;10%, rot &plusmn;8&deg;, scale 0.95–1.05, noise 0.01</td></tr>
+            <tr><td>Export gate</td><td>ONNX opset 17; PyTorch vs ORT max |diff| &lt; 1e-3 (incl. batch-1)</td></tr>
+            <tr><td>Deployment</td><td>Atomic <code>os.replace</code> + <code>ModelRegistry</code> hot-swap &amp; rollback</td></tr>
+          </table>
+          <div class="card">
+            <b>Crash-Tolerant Extraction (`extract.py`)</b>
+            <span>Process pool (&le;16 workers) with SHA-1 cache (`avatar_extract` reuses cache). Span machine: TRIGGER 3, PRE-ROLL 8, END 10, KEEP-TAIL 2. Two-strike isolation blames crashing videos without aborting the run.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 05: Part-by-Part DTW Fusion -->
+  <section class="slide" id="s5">
+    <div class="inner">
+      <div class="kicker">05 / 09 &mdash; Hybrid Verification</div>
+      <h2>Part-robust DTW &amp; DL probability fusion</h2>
+      <div class="wrap">
+        <svg id="d5" viewBox="0 0 920 420" role="img" aria-label="6 weighted body-part DTW channels, cover-set screening, union of DL top 5 and screen top 8, banded DTW, 0.5/0.5 fusion, and deep DTW + chamfer tie-break"></svg>
+        <div class="leg">
+          <span><i style="background:#f97316"></i>Part-DTW Channels</span>
+          <span><i style="background:#14b8a6"></i>DL 4-TTA Branch</span>
+          <span><i style="background:#a78bfa"></i>Screening, Fusion &amp; Deep Tie-Break</span>
+        </div>
+      </div>
+      <p class="foot">Numba-compiled DTW kernels warm up at startup with `PartBank` preload. If Numba or DTW reference features are absent, the backend gracefully degrades to pure ONNX without changing the API response shape.</p>
+    </div>
+  </section>
+
+  <!-- Slide 06: 98-Feature 3D Data Contract -->
+  <section class="slide" id="s6">
+    <div class="inner">
+      <div class="kicker">06 / 09 &mdash; Recognition Data Contract</div>
+      <h2>3D data per frame: 98-feature vector (Release 1.0)</h2>
+      <div class="two">
+        <div class="wrap">
+          <canvas class="sk3d" id="sk" aria-label="Interactive 3D Release 1.0 skeleton showing 11-point hands, wrists, elbows, forehead, mouth, chin, and back-corner axes — drag to orbit"></canvas>
+          <div class="leg">
+            <span><i style="background:#14b8a6"></i>Left hand (11 pts, canonical)</span>
+            <span><i style="background:#f97316"></i>Right hand (11 pts, canonical)</span>
+            <span><i style="background:#38bdf8"></i>Shoulders, wrists &amp; elbows</span>
+            <span><i style="background:#f43f5e"></i>Forehead, mouth &amp; chin</span>
+            <span><i style="background:#fbbf24"></i>Shoulder origin &amp; x/y/z back axes</span>
+            <span class="sk-ctrl">
+              <button type="button" id="sk-play" title="Pause or resume motion">&#9208;</button>
+              <button type="button" id="sk-reset" title="Reset 3D camera">&#8634;</button>
+            </span>
+          </div>
+        </div>
+        <table class="num">
+          <tr><th>Offset</th><th>Width</th><th>Group</th><th>Meaning</th></tr>
+          <tr><td>0</td><td>66</td><td><code>handshape</code></td><td>2 hands &times; 11 points &times; xyz, wrist-rel &amp; palm-canonicalised</td></tr>
+          <tr><td>66</td><td>12</td><td><code>palm_dir_normal</code></td><td>Per hand: palm direction xyz + palm normal xyz</td></tr>
+          <tr><td>78</td><td>4</td><td><code>wrist_pos</code></td><td>Lx, Ly, Rx, Ry in shoulder box</td></tr>
+          <tr><td>82</td><td>4</td><td><code>elbows</code></td><td>Lx, Ly, Rx, Ry in shoulder box</td></tr>
+          <tr><td>86</td><td>6</td><td><code>wrist_face_dist</code></td><td>Per hand (2D): distance to forehead, mouth, chin</td></tr>
+          <tr><td>92</td><td>3</td><td><code>head</code></td><td>Mouth x, y; forehead–chin tilt angle</td></tr>
+          <tr><td>95</td><td>2</td><td><code>hand_flags</code></td><td>Left / right in-use flags (&gt;0.05 sw above waist)</td></tr>
+          <tr><td>97</td><td>1</td><td><code>duration</code></td><td>Sign span duration (seconds)</td></tr>
+          <tr><td><b>Total</b></td><td><b>98</b></td><td><b>64 frames</b></td><td><code>(batch, 64, 98) float32 RAW</code></td></tr>
+        </table>
+      </div>
+      <p class="foot"><b>Drag to orbit 3D view.</b> Shoulder box: origin at shoulder midpoint, x = right-to-left shoulder line, y up, unit = shoulder width, z positive towards camera. Left palm normal is mirrored for symmetry. Hand-to-face distances are 2-D because hand z and face z are not comparable in single-camera MediaPipe.</p>
+    </div>
+  </section>
+
+  <!-- Slide 07: 3D Avatar Rig (Release 1.0) -->
+  <section class="slide" id="s7">
+    <div class="inner">
+      <div class="kicker">07 / 09 &mdash; Reverse Path 3D Avatar</div>
+      <h2>3D avatar rig &amp; procedural solver (Release 1.0)</h2>
+      <div class="two">
+        <div class="wrap">
+          <canvas class="sk3d" id="sk-av" aria-label="Interactive Release 1.0 3D avatar showing 42 hand points, 8 pose points, 19 face points, procedural torso, and back-corner axes — drag to orbit"></canvas>
+          <div class="leg">
+            <span><i style="background:#14b8a6"></i>Left hand (21 pts)</span>
+            <span><i style="background:#f97316"></i>Right hand (21 pts)</span>
+            <span><i style="background:#38bdf8"></i>Pose (8 pts: shoulders, elbows, wrists, hips)</span>
+            <span><i style="background:#f43f5e"></i>Face (19 pts, face lines)</span>
+            <span><i style="background:#8b9bb4"></i>Procedural torso &amp; neck</span>
+            <span class="sk-ctrl">
+              <button type="button" id="av-play" title="Pause or resume motion">&#9208;</button>
+              <button type="button" id="av-reset" title="Reset 3D camera">&#8634;</button>
+            </span>
+          </div>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:12px">
+          <table>
+            <tr><th>Array / File</th><th>Shape</th><th>Role in R3F Player</th></tr>
+            <tr><td><code>hands.npy</code></td><td><code>(T, 42, 3)</code></td><td>21 &times; 2 articulated hand landmarks</td></tr>
+            <tr><td><code>pose.npy</code></td><td><code>(T, 8, 4)</code></td><td>8-point body pose contract (shoulders, elbows, wrists, hips)</td></tr>
+            <tr><td><code>face.npy</code></td><td><code>(T, 19, 3)</code></td><td>19 facial landmarks driving face fit &amp; lines</td></tr>
+            <tr><td><code>t.npy</code></td><td><code>(T,)</code></td><td>Frame timestamps for 30 fps segment playback</td></tr>
+          </table>
+          <div class="card">
+            <b>Procedural Avatar Solver (`components/simulation/`)</b>
+            <span>Applies median-torso alignment, z-clamp, wrist snap, head fallback, face fit, outlier rejection, and exponential smoothing at 30 fps. Unique glosses are fetched once via <code>/api/simulation/frames</code> and concatenated seamlessly.</span>
+          </div>
+          <div class="card">
+            <b>Dual-Mode Playback (`/text-to-sign`)</b>
+            <span><b>Translate:</b> Offline matcher (exact &rarr; fuzzy 0.88 &rarr; word 0.85) or strict JSON LLM gloss planner highlights unsupported concepts in red. <b>Learn Signs:</b> Search active vocabulary and preview any gloss directly.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 08: Live Evaluation & Honest Limitations -->
+  <section class="slide" id="s8">
+    <div class="inner">
+      <div class="kicker">08 / 09 &mdash; Evaluation (29 November 2026) &amp; Limitations</div>
+      <h2>Live evaluation results &amp; honest scope</h2>
+      <div class="four" style="margin-bottom:14px">
+        <div class="card kpi"><b>93.44%</b><span>Vocabulary coverage (57/61 classes recognised &ge; once after retries; 29-min continuous session)</span></div>
+        <div class="card kpi"><b>~35% / ~23%</b><span>Estimated per-attempt &amp; first-attempt accuracy (14/61; log interpretation, incl. ghost spans)</span></div>
+        <div class="card kpi"><b>38–367 ms</b><span>Backend recognition latency per clip (observed rate 1.2–18.1 FPS on CPU)</span></div>
+        <div class="card kpi"><b>4 Classes</b><span>Unresolved in session (6.56%): BUSY, CARROT, CROCODILE, TIGER</span></div>
+      </div>
+      <div class="cols">
+        <table>
+          <tr><th>Key Findings (Section 12.3)</th><th>Observation</th></tr>
+          <tr><td>Ghost spans</td><td>~30 spurious short spans after sign requests (1.2–2 FPS, 250–370 ms, 50–70% missing-hand frames).</td></tr>
+          <tr><td>Sink classes</td><td>VOLCANO, KNIFE, MAYBE, DEER, MONKEY absorb wrong predictions (e.g. TIGER&rarr;VOLCANO &times;3, BUSY&rarr;KNIFE &times;6).</td></tr>
+          <tr><td>Uncalibrated confidence</td><td>Wrong predictions at 96–100% (MAYBE, KNIFE, WIFE); correct at 41–58% (SPARROW, STILL, TURTLE).</td></tr>
+          <tr><td>Consensus overrides</td><td>Hybrid rule occasionally overrode a correct DL top-1 (BUSY, TIGER).</td></tr>
+          <tr><td>Teardown</td><td>WebSocket send-after-close errors on legacy streaming teardown.</td></tr>
+        </table>
+        <table>
+          <tr><th>Known Limitations (Section 15)</th><th>Release 1.0 Scope</th></tr>
+          <tr><td>LAN-only WebRTC</td><td><code>iceServers: []</code>; no STUN/TURN; URL possession is room credential.</td></tr>
+          <tr><td>1000 ms short-sign guard</td><td>Clips &lt;1000 ms discarded; stricter than rulebook intent.</td></tr>
+          <tr><td>Boundary waist fallback</td><td>Browser uses 0.8 / 0.65 torso fraction vs training rest-line 1.3.</td></tr>
+          <tr><td>Not full-duplex</td><td>Sign &rarr; Bengali and Bengali &rarr; Sign are separate workflows.</td></tr>
+          <tr><td>Unknown-sign UI</td><td>Backend returns `low` confidence flag; full "Not sure" UI is roadmap v1.5.</td></tr>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Slide 09: Tech Stack, Quality Gates, Team & Roadmap -->
+  <section class="slide" id="s9">
+    <div class="inner">
+      <div class="kicker">09 / 09 &mdash; Engineering, Team &amp; Roadmap</div>
+      <h2>Stack, quality gates, team &amp; release train</h2>
+      <div class="three" style="margin-bottom:12px">
+        <table>
+          <tr><th>Layer</th><th>Release 1.0 Stack</th></tr>
+          <tr><td>Frontend</td><td>Next.js 16, React 19, TS, Tailwind, Zustand, TanStack Query, R3F / three.js</td></tr>
+          <tr><td>Browser ML</td><td>MediaPipe Holistic + Hand Landmarker (Web Worker, GPU &rarr; CPU)</td></tr>
+          <tr><td>Backend</td><td>FastAPI, Uvicorn HTTPS, ONNX Runtime (CPU), Numba, OpenCV</td></tr>
+          <tr><td>AI / Speech</td><td>HIMA-ASR INT8 + Silero VAD; OpenAI-compat LLM; BanglaTTS / Edge / ElevenLabs v3</td></tr>
+          <tr><td>Transport</td><td>WebRTC P2P video, Binary WBLS v1 WS / REST, SSE</td></tr>
+        </table>
+        <table>
+          <tr><th>Automated Gate</th><th>Enforcement</th></tr>
+          <tr><td>Feature layout parity</td><td>Offsets asserted vs <code>extract.layout_offsets()</code> on import</td></tr>
+          <tr><td>Model contract</td><td>Rank 3, 64 frames, 98 width, class list validated on load</td></tr>
+          <tr><td>ONNX parity</td><td>PyTorch vs ORT max |diff| &lt; 1e-3 incl. batch-1</td></tr>
+          <tr><td>Clip &amp; packet sanity</td><td>Finite (64,98); WBLS v1 magic, seq &amp; session check</td></tr>
+          <tr><td>Traceability</td><td><code>extract_report</code>, <code>daily_report</code>, <code>confusion_matrix</code></td></tr>
+        </table>
+        <table>
+          <tr><th>Roadmap</th><th>Planned Focus</th></tr>
+          <tr><td><b>v1.1</b> Quick wins</td><td>Ghost-span gate (&lt;3 FPS &amp; &gt;50% missing), scripted eval, WS guard</td></tr>
+          <tr><td><b>v1.2</b> Model quality</td><td>Hard negatives, sink-class calibration, rescue threshold tuning</td></tr>
+          <tr><td><b>v1.5</b> Honesty &amp; UI</td><td>Unknown-sign "Not sure" UI, community intake + review, Learn media</td></tr>
+          <tr><td><b>v2.0</b> Scale</td><td>STUN/TURN cross-network phone link, pan-India regional dialects</td></tr>
+        </table>
+      </div>
+      <div class="four">
+        <div class="card"><b>Sabir Ali Mondal · 34900123032</b><span>Project Lead &amp; Complete System Implementation</span></div>
+        <div class="card"><b>Koushaki Singha · 34900124074</b><span>WBSL Dataset Building &amp; Field Survey (WB)</span></div>
+        <div class="card"><b>Monirul Halder · 34900123021</b><span>WBSL Dataset Building &amp; Field Survey (WB)</span></div>
+        <div class="card"><b>Firdos Shakih · 34900123011</b><span>WBSL Dataset Building &amp; Field Survey (WB)</span></div>
+      </div>
+      <p class="foot"><b>Mentor:</b> Prof. Prabir Kr. Naskar &middot; Department of Computer Science and Engineering, Cooch Behar Government Engineering College &middot; 2026 &middot; Guiding constraint: <i>AUTOMATE &middot; ANALYSE &middot; EXPLAIN &middot; SIMULATE &middot; EVIDENCE &middot; HUMAN DECIDES</i>.</p>
+    </div>
+  </section>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ==========================================================================
+     1. SVG Helper & Midnight Sapphire Palette
+     ========================================================================== */
+  var NS = "http://www.w3.org/2000/svg";
+  var C = {
+    SL: "#8b9bb4",
+    TE: "#14b8a6",
+    OR: "#f97316",
+    SK: "#38bdf8",
+    RO: "#f43f5e",
+    VI: "#a78bfa",
+    AM: "#fbbf24",
+    IN: "#818cf8"
+  };
+
+  function createSvg(id) {
+    var svg = document.getElementById(id), markers = {};
+
+    function el(tag, attrs, parent) {
+      var n = document.createElementNS(NS, tag);
+      for (var k in attrs) n.setAttribute(k, attrs[k]);
+      (parent || svg).appendChild(n);
+      return n;
+    }
+
+    var defs = el("defs", {});
+    function mark(color) {
+      var k = "m_" + id + "_" + color.replace(/[^a-zA-Z0-9]/g, "");
+      if (!markers[k]) {
+        markers[k] = true;
+        var m = el("marker", { id: k, viewBox: "0 0 10 10", refX: 9, refY: 5, markerWidth: 7, markerHeight: 7, orient: "auto" }, defs);
+        el("path", { d: "M0 0L10 5L0 10z", fill: color }, m);
+      }
+      return "url(#" + k + ")";
+    }
+
+    return {
+      el: el,
+      box: function (x, y, w, lines, color, dashed) {
+        var h = lines.length === 2 ? 46 : lines.length === 3 ? 62 : 80;
+        el("rect", {
+          x: x, y: y, width: w, height: h, rx: 8,
+          fill: "#111a29", stroke: color, "stroke-width": 1.4,
+          "stroke-dasharray": dashed ? "6 4" : "none"
+        });
+        lines.forEach(function (txt, idx) {
+          var t = el("text", {
+            x: x + w / 2, y: y + 18 + idx * 16,
+            "text-anchor": "middle",
+            fill: idx ? "#94a3b8" : "#f1f5f9",
+            "font-size": idx ? 10.5 : 12.5,
+            "font-weight": idx ? 400 : 700
+          });
+          t.textContent = txt;
+        });
+      },
+      ln: function (d, color, dashed, noMarker, width, opacity) {
+        color = color || C.SL;
+        el("path", {
+          d: d, fill: "none", stroke: color,
+          "stroke-width": width || 1.5,
+          "stroke-opacity": opacity == null ? 1 : opacity,
+          "stroke-dasharray": dashed ? "5 4" : "none",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+          "marker-end": noMarker ? "none" : mark(color)
+        });
+      },
+      t: function (x, y, txt, color, size, anchor, weight) {
+        var q = el("text", {
+          x: x, y: y,
+          fill: color || "#94a3b8",
+          "font-size": size || 11,
+          "text-anchor": anchor || "start",
+          "font-weight": weight || 400
+        });
+        q.textContent = txt;
+      }
+    };
+  }
+
+  /* ==========================================================================
+     2. Release 1.0 Diagrams (Strictly Existing Architecture from MD)
+     ========================================================================== */
+  function buildSignToText() {
+    var a = createSvg("d1a");
+
+    /* Client Edge: Signal Relay + Phone (/phone) + PC Browser */
+    a.box(24,  16, 154, ["Signal Relay", "/ws/signal (JSON only)"], C.SL);
+    a.box(202, 16, 190, ["Phone (/phone)", "1080p30 rear cam, WebRTC"], C.SK, 1);
+    a.box(416, 16, 294, ["PC Browser (Next.js)", "PC cam or WebRTC remote track"], C.SK);
+    a.ln("M178 39L200 39", C.SL, 1);
+    a.ln("M392 39L414 39", C.SK, 1);
+
+    /* Browser Web Worker + Emotion ViT-ONNX side path */
+    a.box(202, 86, 332, ["Holistic Web Worker (GPU/CPU)", "gamma + 8x8 CLAHE, rescue 0.30/0.45/0.60", "4-frame hold -> 98 features"], C.SK);
+    a.box(556, 94, 180, ["Emotion ViT-ONNX", "optional 7-class, >=5 s JPEG"], C.VI, 1);
+    a.ln("M500 62L500 74L368 74L368 84", C.SK);
+    a.ln("M556 62L556 74L646 74L646 92", C.VI, 1);
+
+    /* Page Rule Engine & Async Recognition Queue */
+    a.box(202, 174, 332, ["Page Rule Engine & Async Queue", "IDLE->RECORD->FINALIZE (6s), 1000ms guard"], C.AM);
+    a.ln("M368 148L368 172", C.SK);
+
+    /* Backend Recognition: build_clip2 -> DL + Part-DTW -> Hybrid Fusion */
+    a.box(202, 246, 332, ["POST /api/recognize/landmark-sequence", "build_clip2 repair ladder + part masks"], C.OR);
+    a.ln("M368 220L368 244", C.AM);
+
+    a.box(202, 320, 158, ["BiLSTM ONNX (CPU)", "64x98 raw, 4 TTA warps"], C.TE);
+    a.box(376, 320, 158, ["Part-Robust DTW", "screen -> band10, k=3"], C.OR);
+    a.ln("M368 292L368 306", C.OR, 0, 1);
+    a.ln("M368 306L281 306L281 318", C.TE);
+    a.ln("M368 306L455 306L455 318", C.OR);
+
+    a.box(202, 394, 332, ["Hybrid Fusion & Decide v2 (0.5 / 0.5)", "deep DTW (band16, chamfer 0.20) -> label+conf"], C.VI);
+    a.ln("M281 366L281 392", C.TE);
+    a.ln("M455 366L455 392", C.OR);
+
+    /* Result UI & Speech-Bubble Gloss Chips */
+    a.box(202, 468, 332, ["Speech-Bubble Gloss UI", "en-to-bn-stock.json + Simple Gloss Reader"], C.TE);
+    a.ln("M368 440L368 466", C.VI);
+
+    /* Bengali NLG (SSE) + Emotion side path */
+    a.box(202, 542, 332, ["LLM Sentence Builder (/api/nlg/stream)", "SSE, AI_MODE local/cloud, mood aware"], C.AM, 1);
+    a.ln("M368 514L368 540", C.TE);
+    a.ln("M736 117L748 117L748 565L536 565", C.VI, 1);
+
+    /* TTS Router -> local / online / premium -> Speaker */
+    a.box(268, 616, 200, ["TTS Router (/api/tts/generate)", "TTS_MODE + Global Voice"], C.AM);
+    a.ln("M368 588L368 614", C.AM);
+    a.ln("M368 662L368 676", C.AM, 0, 1);
+    a.ln("M368 676L216 676L216 690", C.AM);
+    a.ln("M368 676L368 690", C.AM);
+    a.ln("M368 676L520 676L520 690", C.AM);
+
+    a.box(144, 692, 144, ["local", "BanglaTTS / Win Speech"], C.TE);
+    a.box(296, 692, 144, ["online", "Edge TTS (bn-BD/en-IN)"], C.SK);
+    a.box(448, 692, 144, ["premium", "ElevenLabs v3 (indep.)"], C.AM, 1);
+
+    a.ln("M216 738L216 756L368 756", C.SL, 0, 1);
+    a.ln("M520 738L520 756L368 756", C.SL, 0, 1);
+    a.ln("M368 738L368 772", C.AM);
+    a.box(268, 774, 200, ["Speaker", "natural Bengali speech"], C.AM);
+
+    /* Model Training Zone (left offline loop -> atomic deploy -> BiLSTM) */
+    a.box(24, 468, 154, ["Training Zone", "extract.py -> train.py"], C.VI);
+    a.box(24, 542, 154, ["ONNX Gate (<1e-3)", "atomic deploy -> Registry"], C.TE, 1);
+    a.ln("M101 514L101 540", C.VI);
+    a.ln("M24 565L10 565L10 343L200 343", C.TE, 1);
+    a.t(18, 326, "versioned model", C.TE, 10);
+    a.t(18, 338, "deploys to BiLSTM", C.TE, 10);
+    a.ln("M101 588L101 834L756 834", C.TE, 1);
+    a.t(214, 827, "cached landmarks -> avatar_extract.py", C.TE, 10);
+  }
+
+  function buildTextToSign() {
+    var b = createSvg("d1b");
+    b.box(18,  24, 166, ["Microphone", "16 kHz PCM16, 5s WAV"], C.SK);
+    b.box(198, 24, 144, ["Learn Signs", "pick active gloss"], C.TE);
+
+    b.box(18, 114, 166, ["STT Engine (/api/stt)", "Silero VAD + HIMA / 11Labs"], C.SK);
+    b.ln("M101 70L101 112", C.SK);
+
+    b.box(18, 204, 166, ["Textarea (BN / EN)", "STT writes here, or type"], C.IN);
+    b.ln("M101 160L101 202", C.SK);
+
+    b.box(18, 294, 166, ["Matcher / LLM Planner", "fuzzy 0.88 or AVAILABLE list"], C.AM, 1);
+    b.ln("M101 250L101 292", C.IN);
+
+    b.box(34, 404, 292, ["3D Avatar (react-three-fiber)", "median-torso align, z-clamp, 30 fps"], C.SK);
+    b.ln("M101 340L101 402", C.AM);
+    b.ln("M270 70L270 402", C.TE);
+
+    b.box(34, 534, 292, ["Avatar Landmark Arrays", "hands (42,3), pose (8,4), face (19,3)", "unsupported concepts highlighted red"], C.SL);
+    b.ln("M180 534L180 452", C.SL);
+
+    b.box(34, 684, 292, ["avatar_extract.py", "reuses cached Holistic landmarks"], C.TE);
+    b.ln("M180 684L180 598", C.SL);
+    b.ln("M2 834L180 834L180 732", C.TE, 1);
+  }
+
+  function buildDetectionPipeline() {
+    var d = createSvg("d2");
+    d.box(22,  26, 152, ["Video 33 ms Tick", "native ImageBitmap"], C.SK);
+    d.box(202, 26, 198, ["Browser Web Worker", "CLAHE, Holistic, rescue 0.30/0.45/0.60"], C.SK);
+    d.box(428, 26, 198, ["Page Rule Engine", "IDLE->RECORD->FINALIZE, 6s cap"], C.AM);
+    d.box(654, 26, 262, ["Async Recognition Queue", "15s timeout, generation guard"], C.AM);
+    [[174, 200], [400, 426], [626, 652]].forEach(function (p) { d.ln("M" + p[0] + " 49L" + p[1] + " 49", C.SK); });
+
+    d.box(654, 134, 262, ["build_clip2 Repair Ladder", "fill -> 64 complete -> stretch -> pose -> 1-frame"], C.OR);
+    d.ln("M785 72L785 132", C.AM);
+
+    d.box(370, 134, 240, ["DL Branch (ONNX CPU)", "BiLSTM softmax over 4 TTA warps"], C.TE);
+    d.box(370, 224, 240, ["DTW Branch (PartBank)", "screen 3 refs -> union -> band10, k3"], C.OR);
+    d.ln("M654 157L612 157", C.TE);
+    d.ln("M785 180L785 247L612 247", C.OR);
+
+    d.box(40, 178, 270, ["Hybrid Fusion & Decide v2", "fuse 0.5 DL + 0.5 DTW, LOO scale", "deep DTW (band16, k5 + chamfer 0.20)"], C.VI);
+    d.ln("M370 157L340 157L340 202L312 202", C.TE);
+    d.ln("M370 247L340 247L340 216L312 216", C.OR);
+
+    d.box(40, 314, 270, ["Output & Gloss UI", "label, confidence, margin, top3, low flag", "auto-append to Gloss Bubble (stock BN)"], C.VI);
+    d.ln("M175 258L175 312", C.VI);
+
+    d.box(370, 314, 546, ["Side Path: Emotion ViT-ONNX (Non-Blocking)", "480 px JPEG every >=5 s (1 MB cap) -> 7-class mood -> summarised for NLG"], C.VI, 1);
+  }
+
+  function buildSignNetModel() {
+    var f = createSvg("d4");
+    f.box(70, 18, 400, ["Raw Input Sequence", "(batch, 64, 98) float32 RAW"], C.SL);
+    f.ln("M270 64L270 86", C.SL);
+    f.el("rect", { x: 48, y: 88, width: 444, height: 374, rx: 12, fill: "none", stroke: C.SL, "stroke-dasharray": "6 4" });
+    f.t(64, 108, "INSIDE SIGNNET ONNX GRAPH", C.SL, 10.5);
+
+    f.box(70, 120, 400, ["Baked Preprocessor Buffers", "train-only mean/std + unused-hand gating"], C.VI);
+    f.ln("M270 166L270 188", C.VI);
+    f.box(70, 190, 400, ["BiLSTM (2 x 128 Bidirectional)", "sequential motion encoding"], C.TE);
+    f.ln("M270 236L270 258", C.TE);
+    f.box(70, 260, 400, ["LayerNorm + Masked Attention", "masked strictly to active frames"], C.TE);
+    f.ln("M270 306L270 328", C.TE);
+    f.box(70, 330, 400, ["Dropout (0.3) + Linear Logits", "61 active class scores"], C.VI);
+    f.ln("M270 376L270 400", C.VI);
+    f.box(70, 402, 400, ["ONNX Opset 17 Export Gate", "PyTorch vs ORT max |diff| < 1e-3 (incl. batch-1)"], C.AM);
+    f.t(270, 504, "Zero runtime preprocessing drift; atomic os.replace deployment.", C.SL, 11.5, "middle");
+  }
+
+  function buildPartDtw() {
+    var g = createSvg("d5");
+    g.box(250, 20, 420, ["Query Clip + Per-Part Validity Masks", "LH / RH / BOTH / BODY / FACE / REST"], C.SL);
+    g.ln("M460 66L460 84", C.SL, 0, 1);
+
+    [["LH", "weight 1.00"], ["RH", "weight 1.00"], ["BOTH", "weight 0.85"], ["BODY", "weight 0.55"], ["FACE", "weight 0.35"], ["REST", "weight 0.70"]].forEach(function (n, i) {
+      var x = 24 + 114 * i, cx = x + 52;
+      g.ln("M460 84L" + cx + " 84L" + cx + " 100", C.OR);
+      g.box(x, 100, 104, n, C.OR);
+      g.ln("M" + cx + " 146L" + cx + " 168L366 168", C.SL, 0, 1);
+    });
+
+    g.box(740, 100, 156, ["DL 4-TTA Branch", "0.40 / 0.20 / 0.20 / 0.20"], C.TE);
+    g.ln("M460 84L818 84L818 100", C.TE);
+
+    g.box(24, 186, 672, ["Screen + Banded Part-DTW", "3 cover refs/class -> union (DL top 5 + screen top 8) -> band 10, k=3, LOO scale"], C.VI);
+    g.ln("M366 168L366 184", C.SL);
+
+    g.box(270, 272, 380, ["0.5 DL + 0.5 DTW Fusion", "consensus / rescued / DL-kept / DTW-led"], C.VI);
+    g.ln("M360 232L360 254L460 254L460 270", C.VI);
+    g.ln("M818 146L818 254L460 254", C.TE, 0, 1);
+
+    g.box(220, 354, 480, ["Close Finalists: Deep DTW (band 16, k=5) + Chamfer 0.20", "outputs label, confidence, margin, top3 & low flag"], C.AM);
+    g.ln("M460 318L460 352", C.VI);
+  }
+
+  buildSignToText();
+  buildTextToSign();
+  buildDetectionPipeline();
+  buildSignNetModel();
+  buildPartDtw();
+
+  /* ==========================================================================
+     3. Interactive 3D Skeleton Engine & Release 1.0 Rigs
+     ========================================================================== */
+  var SPAL = {
+    SK: ["#bae6fd", "#38bdf8", "#0c4a6e"],
+    TE: ["#99f6e4", "#14b8a6", "#115e59"],
+    OR: ["#fed7aa", "#f97316", "#7c2d12"],
+    AM: ["#fef08a", "#fbbf24", "#78350f"],
+    RO: ["#fecdd3", "#f43f5e", "#881337"],
+    SL: ["#e2e8f0", "#8b9bb4", "#334155"]
+  };
+
+  function vnorm(v)   { var m = Math.hypot(v[0], v[1], v[2]); return [v[0] / m, v[1] / m, v[2] / m]; }
+  function vadd(a,b,s){ return [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]; }
+  function cross(a,b) { return [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]]; }
+
+  function create3DViewport(canvasId, playId, resetId, renderScene) {
+    var cv = document.getElementById(canvasId), ctx = cv.getContext("2d");
+    var st = { yaw: -0.34, pitch: 0.18, tYaw: -0.34, tPitch: 0.18, playing: true, dragging: false, lx: 0, ly: 0, tAnim: 0, autoSw: true, W: 640, H: 410 };
+
+    function resize() {
+      var dpr = Math.min(window.devicePixelRatio || 1, 2);
+      var cw = cv.clientWidth || 640, ch = cv.clientHeight || 410;
+      st.W = cw; st.H = ch;
+      cv.width = Math.round(cw * dpr);
+      cv.height = Math.round(ch * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    resize();
+    window.addEventListener("resize", resize);
+
+    cv.addEventListener("pointerdown", function (e) {
+      st.dragging = true; st.autoSw = false; st.lx = e.clientX; st.ly = e.clientY;
+      cv.setPointerCapture(e.pointerId);
+    });
+    cv.addEventListener("pointermove", function (e) {
+      if (!st.dragging) return;
+      st.tYaw += (e.clientX - st.lx) * 0.008;
+      st.tPitch = Math.max(-0.85, Math.min(0.95, st.tPitch + (e.clientY - st.ly) * 0.007));
+      st.lx = e.clientX; st.ly = e.clientY;
+    });
+    cv.addEventListener("pointerup",     function () { st.dragging = false; });
+    cv.addEventListener("pointercancel", function () { st.dragging = false; });
+
+    var pBtn = document.getElementById(playId), rBtn = document.getElementById(resetId);
+    pBtn.onclick = function () { st.playing = !st.playing; pBtn.innerHTML = st.playing ? "&#9208;" : "&#9654;"; };
+    rBtn.onclick = function () { st.tYaw = -0.34; st.tPitch = 0.18; st.autoSw = true; };
+
+    function draw() {
+      ctx.clearRect(0, 0, st.W, st.H);
+      var cy = Math.cos(st.yaw), sy = Math.sin(st.yaw), cp = Math.cos(st.pitch), sp = Math.sin(st.pitch);
+      var scale = Math.min(st.W * 0.21, st.H * 0.33), cx = st.W * 0.5, cy0 = st.H * 0.54, D = 5.4;
+
+      function proj(p) {
+        var x1 = p[0] * cy + p[2] * sy, z1 = -p[0] * sy + p[2] * cy;
+        var y2 = p[1] * cp - z1 * sp, z2 = p[1] * sp + z1 * cp;
+        var sc = D / (D - z2);
+        return { x: cx + x1 * scale * sc, y: cy0 - y2 * scale * sc, sc: sc, z: z2 };
+      }
+      function line3(a, b, col, w, dash, op) {
+        var A = proj(a), B = proj(b);
+        ctx.save();
+        ctx.strokeStyle = col; ctx.lineWidth = w || 1.2; ctx.globalAlpha = op == null ? 1 : op; ctx.lineCap = "round";
+        if (dash) ctx.setLineDash([4, 4]);
+        ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+        ctx.restore();
+      }
+      function poly3(pts, fill, stroke, w) {
+        var ps = pts.map(proj);
+        ctx.save(); ctx.beginPath();
+        ps.forEach(function (p, i) { i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); });
+        ctx.closePath();
+        if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+        if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = w || 1; ctx.stroke(); }
+        ctx.restore();
+      }
+
+      var queue = [];
+      function pushBone(a, b, col, w, dash, op) {
+        var A = proj(a), B = proj(b);
+        queue.push({
+          z: (A.z + B.z) * 0.5,
+          fn: function () {
+            if (!dash) {
+              ctx.save();
+              ctx.strokeStyle = "#070b12"; ctx.lineWidth = (w * A.sc) + 2.4; ctx.lineCap = "round"; ctx.globalAlpha = 0.85;
+              ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+              ctx.restore();
+            }
+            ctx.save();
+            ctx.strokeStyle = col; ctx.lineWidth = w * ((A.sc + B.sc) * 0.5); ctx.lineCap = "round"; ctx.globalAlpha = op == null ? 1 : op;
+            if (dash) ctx.setLineDash([4, 4]);
+            ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+            ctx.restore();
+          }
+        });
+      }
+      function pushSph(p, r, palKey) {
+        var A = proj(p), R = r * A.sc, c = SPAL[palKey];
+        queue.push({
+          z: A.z + 0.02,
+          fn: function () {
+            var grad = ctx.createRadialGradient(A.x - R * 0.32, A.y - R * 0.32, R * 0.08, A.x, A.y, R);
+            grad.addColorStop(0, c[0]); grad.addColorStop(0.55, c[1]); grad.addColorStop(1, c[2]);
+            ctx.save();
+            ctx.fillStyle = grad; ctx.strokeStyle = "#070b12"; ctx.lineWidth = 0.9;
+            ctx.beginPath(); ctx.arc(A.x, A.y, R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            ctx.restore();
+          }
+        });
+      }
+
+      renderScene(ctx, st, { proj: proj, line3: line3, poly3: poly3, pushBone: pushBone, pushSph: pushSph, q: queue });
+      queue.sort(function (x, y) { return x.z - y.z; });
+      queue.forEach(function (it) { it.fn(); });
+    }
+    return { st: st, draw: draw };
+  }
+
+  function drawBoxAndBackAxes(g, bx0, bx1, by0, by1, bz0, bz1) {
+    var B = [
+      [bx0, by0, bz0], [bx1, by0, bz0], [bx1, by1, bz0], [bx0, by1, bz0],
+      [bx0, by0, bz1], [bx1, by0, bz1], [bx1, by1, bz1], [bx0, by1, bz1]
+    ];
+    g.poly3([B[0], B[1], B[5], B[4]], "rgba(56,189,248,0.05)", "rgba(56,189,248,0.20)", 1);
+    for (var gx = -0.6; gx <= 0.61; gx += 0.3) g.line3([gx, by0, bz0], [gx, by0, bz1], "rgba(139,155,180,0.12)", 0.9, 1);
+    for (var gz = -0.2; gz <= 0.61; gz += 0.22) g.line3([bx0, by0, gz], [bx1, by0, gz], "rgba(139,155,180,0.12)", 0.9, 1);
+    [[0,1], [1,2], [2,3], [3,0]].forEach(function (e) { g.line3(B[e[0]], B[e[1]], "rgba(139,155,180,0.18)", 1, 1); });
+    [[0,4], [1,5], [2,6], [3,7]].forEach(function (e) { g.line3(B[e[0]], B[e[1]], "rgba(139,155,180,0.22)", 1, 1); });
+    [[4,5], [5,6], [6,7], [7,4]].forEach(function (e) { g.line3(B[e[0]], B[e[1]], "rgba(139,155,180,0.34)", 1.15, 0); });
+
+    /* Back-bottom-left corner triad (+x right, +y up, +z forward along box edge) */
+    var axO = [bx0, by0, bz0];
+    g.pushBone(axO, [bx0 + 0.48, by0, bz0], "#fbbf24", 2.8, 0, 0.92);
+    g.pushBone(axO, [bx0, by0 + 0.48, bz0], "#38bdf8", 2.8, 0, 0.92);
+    g.pushBone(axO, [bx0, by0, bz0 + 0.48], "#f43f5e", 2.8, 0, 0.92);
+    g.pushSph(axO, 4.0, "SL");
+  }
+
+  /* Slide 06 Scene: Release 1.0 98-Feature Skeleton (11-pt hands, wrists, elbows, forehead, mouth, chin) */
+  var rig98 = create3DViewport("sk", "sk-play", "sk-reset", function (ctx, st, g) {
+    var t = st.tAnim, br = Math.sin(t * 1.4) * 0.015, hw = Math.sin(t * 1.1) * 0.04;
+    drawBoxAndBackAxes(g, -0.92, 0.92, -1.04, 1.28, -0.40, 0.68);
+
+    var orig  = [0, 0, 0], shL = [-0.47, 0, 0], shR = [0.47, 0, 0];
+    var elL   = [-0.68, -0.50 + br, 0.16], elR = [0.68, -0.46 - br, 0.10];
+    var wrL   = [-0.72, -0.02 + hw, 0.50], wrR = [0.76,  0.06 - hw * 0.8, 0.46];
+    var fHead = [0, 1.10, 0.18], mouth = [0, 0.58, 0.22], chin = [0, 0.40, 0.16];
+
+    g.q.push({
+      z: g.proj([0, 0.75, 0.14]).z - 0.01,
+      fn: function () {
+        ctx.save();
+        ctx.strokeStyle = "rgba(244,63,94,0.38)"; ctx.lineWidth = 1.15; ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        for (var i = 0; i <= 32; i++) {
+          var ang = i / 32 * Math.PI * 2;
+          var pt = [0.30 * Math.cos(ang), 0.75 + 0.35 * Math.sin(ang), 0.17 - 0.14 * Math.pow(Math.cos(ang), 2)];
+          var P = g.proj(pt);
+          i ? ctx.lineTo(P.x, P.y) : ctx.moveTo(P.x, P.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+
+    g.pushBone(fHead, chin, "#8b263b", 1.1, 1, 0.55);
+    g.pushBone(chin, orig, "#64748b", 1.4, 1, 0.7);
+    g.pushBone(shL, shR, "#38bdf8", 3.0);
+    g.pushBone(shL, elL, "#38bdf8", 2.8); g.pushBone(elL, wrL, "#38bdf8", 2.8);
+    g.pushBone(shR, elR, "#38bdf8", 2.8); g.pushBone(elR, wrR, "#38bdf8", 2.8);
+
+    [shL, shR, elL, elR].forEach(function (p) { g.pushSph(p, 6.0, "SK"); });
+    [fHead, mouth, chin].forEach(function (p) { g.pushSph(p, 4.8, "RO"); });
+    g.pushSph(orig, 4.8, "AM");
+
+    function addHand11(wr, palKey, side) {
+      var u = vnorm([side, 0.05, -0.24]), v = vnorm([-0.08 * side, 0.94, 0.28]), n = vnorm(cross(v, u));
+      if (n[2] < 0) n = [-n[0], -n[1], -n[2]];
+      var specs = [
+        { su:  0.14, sv: 0.10, l: 0.14, c: 0.06, ang:  0.62 },
+        { su:  0.10, sv: 0.22, l: 0.20, c: 0.05, ang:  0.16 },
+        { su:  0.02, sv: 0.24, l: 0.23, c: 0.06, ang:  0.02 },
+        { su: -0.06, sv: 0.22, l: 0.20, c: 0.07, ang: -0.11 },
+        { su: -0.14, sv: 0.18, l: 0.16, c: 0.09, ang: -0.24 }
+      ];
+      var bases = [], tips = [];
+      specs.forEach(function (f, idx) {
+        var curl = f.c + Math.sin(t * 1.5 + idx * 0.45) * 0.025;
+        var b = vadd(vadd(wr, u, f.su), v, f.sv);
+        var dir = vnorm([v[0] + u[0] * f.ang, v[1] + u[1] * f.ang, v[2] + curl * 0.55]);
+        var tip = vadd(vadd(b, dir, f.l), n, curl * 0.8);
+        bases.push(b); tips.push(tip);
+      });
+      var pc = vadd(wr, v, 0.13), hex = palKey === "TE" ? "#14b8a6" : "#f97316";
+      g.q.push({
+        z: g.proj(pc).z - 0.02,
+        fn: function () {
+          g.poly3(
+            [wr, bases[0], bases[1], bases[2], bases[3], bases[4]],
+            palKey === "TE" ? "rgba(20,184,166,0.20)" : "rgba(249,115,22,0.20)",
+            palKey === "TE" ? "rgba(20,184,166,0.55)" : "rgba(249,115,22,0.55)",
+            1.1
+          );
+        }
+      });
+      for (var i = 0; i < 5; i++) {
+        g.pushBone(wr, bases[i], hex, 1.6);
+        g.pushBone(bases[i], tips[i], hex, 1.6);
+        g.pushSph(bases[i], 3.3, palKey);
+        g.pushSph(tips[i], 3.3, palKey);
+      }
+      g.pushSph(wr, 5.2, palKey);
+    }
+    addHand11(wrL, "TE", -1);
+    addHand11(wrR, "OR",  1);
+  });
+
+  /* Slide 07 Scene: Release 1.0 3D Avatar (42 hand pts, 8 pose pts, 19 face pts, procedural torso) */
+  var rigAv10 = create3DViewport("sk-av", "av-play", "av-reset", function (ctx, st, g) {
+    var t = st.tAnim, hw = Math.sin(t * 1.2) * 0.045, headNod = Math.sin(t * 0.9) * 0.035;
+    drawBoxAndBackAxes(g, -0.92, 0.92, -1.04, 1.28, -0.40, 0.68);
+
+    var shL = [-0.47, 0, 0], shR = [0.47, 0, 0];
+    var hipL = [-0.27, -0.88, 0], hipR = [0.27, -0.88, 0];
+    var elL = [-0.70, -0.48 + hw * 0.4, 0.18], elR = [0.70, -0.44 - hw * 0.4, 0.12];
+    var wrL = [-0.72,  0.02 + hw, 0.50],       wrR = [0.74,  0.10 - hw * 0.7, 0.44];
+
+    g.pushBone(shL, shR, "#38bdf8", 2.8);
+    g.pushBone(hipL, hipR, "#64748b", 1.8, 1);
+    g.pushBone(shL, hipL, "#64748b", 1.4, 1, 0.65);
+    g.pushBone(shR, hipR, "#64748b", 1.4, 1, 0.65);
+    g.pushBone([0, 0, 0], [0, -0.88, 0], "#64748b", 1.4, 1, 0.65);
+    g.pushBone([0, 0, 0], [0, 0.40, 0.14 + headNod], "#64748b", 1.6, 1, 0.75);
+
+    g.pushBone(shL, elL, "#38bdf8", 2.8); g.pushBone(elL, wrL, "#38bdf8", 2.8);
+    g.pushBone(shR, elR, "#38bdf8", 2.8); g.pushBone(elR, wrR, "#38bdf8", 2.8);
+    [shL, shR, elL, elR, hipL, hipR].forEach(function (p) { g.pushSph(p, 5.8, "SK"); });
+
+    var fC = [0, 0.78, 0.15 + headNod], face19 = [];
+    for (var i = 0; i < 12; i++) {
+      var a = i / 12 * Math.PI * 2;
+      face19.push([0.30 * Math.sin(a), fC[1] + 0.36 * Math.cos(a), fC[2] - 0.10 * Math.pow(Math.sin(a), 2)]);
+    }
+    face19.push(
+      [-0.14, 0.90, fC[2] + 0.06], [0.14, 0.90, fC[2] + 0.06],
+      [ 0.00, 0.76, fC[2] + 0.11],
+      [-0.08, 0.58, fC[2] + 0.06], [0.08, 0.58, fC[2] + 0.06],
+      [ 0.00, 0.61, fC[2] + 0.08], [0.00, 0.54, fC[2] + 0.08]
+    );
+    g.q.push({
+      z: g.proj(fC).z - 0.01,
+      fn: function () {
+        ctx.save();
+        ctx.strokeStyle = "rgba(244,63,94,0.42)"; ctx.lineWidth = 1.15; ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        for (var j = 0; j <= 12; j++) {
+          var P = g.proj(face19[j % 12]);
+          j ? ctx.lineTo(P.x, P.y) : ctx.moveTo(P.x, P.y);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+    face19.forEach(function (p) { g.pushSph(p, 3.2, "RO"); });
+
+    function addHand21(wr, palKey, side) {
+      var u = vnorm([side, 0.05, -0.24]), v = vnorm([-0.08 * side, 0.94, 0.28]), n = vnorm(cross(v, u));
+      if (n[2] < 0) n = [-n[0], -n[1], -n[2]];
+      var specs = [
+        { su:  0.12, sv: 0.06, l1: 0.06, l2: 0.06, l3: 0.05, c: 0.05, ang:  0.65 },
+        { su:  0.10, sv: 0.20, l1: 0.08, l2: 0.07, l3: 0.05, c: 0.05, ang:  0.16 },
+        { su:  0.02, sv: 0.22, l1: 0.09, l2: 0.08, l3: 0.06, c: 0.06, ang:  0.02 },
+        { su: -0.06, sv: 0.20, l1: 0.08, l2: 0.07, l3: 0.05, c: 0.07, ang: -0.11 },
+        { su: -0.14, sv: 0.17, l1: 0.06, l2: 0.06, l3: 0.04, c: 0.08, ang: -0.24 }
+      ];
+      var mcps = [], pips = [], dips = [], tips = [];
+      specs.forEach(function (f, idx) {
+        var curl = f.c + Math.sin(t * 1.6 + idx * 0.45) * 0.028;
+        var j1 = vadd(vadd(wr, u, f.su), v, f.sv);
+        var d1 = vnorm([v[0] + u[0] * f.ang, v[1] + u[1] * f.ang, v[2] + curl * 0.35]);
+        var j2 = vadd(vadd(j1, d1, f.l1), n, curl * 0.25);
+        var j3 = vadd(vadd(j2, d1, f.l2), n, curl * 0.55);
+        var j4 = vadd(vadd(j3, d1, f.l3), n, curl * 0.85);
+        mcps.push(j1); pips.push(j2); dips.push(j3); tips.push(j4);
+      });
+      var pc = vadd(wr, v, 0.12), hex = palKey === "TE" ? "#14b8a6" : "#f97316";
+      g.q.push({
+        z: g.proj(pc).z - 0.02,
+        fn: function () {
+          g.poly3(
+            [wr, mcps[0], mcps[1], mcps[2], mcps[3], mcps[4]],
+            palKey === "TE" ? "rgba(20,184,166,0.20)" : "rgba(249,115,22,0.20)",
+            palKey === "TE" ? "rgba(20,184,166,0.55)" : "rgba(249,115,22,0.55)",
+            1.1
+          );
+        }
+      });
+      for (var i = 0; i < 5; i++) {
+        g.pushBone(wr, mcps[i], hex, 1.5);
+        g.pushBone(mcps[i], pips[i], hex, 1.6);
+        g.pushBone(pips[i], dips[i], hex, 1.5);
+        g.pushBone(dips[i], tips[i], hex, 1.4);
+        [mcps[i], pips[i], dips[i], tips[i]].forEach(function (pt) { g.pushSph(pt, 2.9, palKey); });
+      }
+      g.pushSph(wr, 5.2, palKey);
+    }
+    addHand21(wrL, "TE", -1);
+    addHand21(wrR, "OR",  1);
+  });
+
+  function renderLoop() {
+    [rig98, rigAv10].forEach(function (rig) {
+      var s = rig.st;
+      if (s.playing) {
+        s.tAnim += 0.025;
+        if (s.autoSw && !s.dragging) s.tYaw = -0.34 + Math.sin(s.tAnim * 0.42) * 0.16;
+      }
+      s.yaw += (s.tYaw - s.yaw) * 0.14;
+      s.pitch += (s.tPitch - s.pitch) * 0.14;
+      rig.draw();
+    });
+    requestAnimationFrame(renderLoop);
+  }
+  renderLoop();
+
+  /* ==========================================================================
+     4. Presentation Deck Navigation
+     ========================================================================== */
+  var slides = [].slice.call(document.querySelectorAll(".slide"));
+  var dots   = [].slice.call(document.querySelectorAll(".deck-nav a"));
+  var badge  = document.getElementById("deck-badge");
+  var curIdx = 0;
+
+  function setActiveSlide(i) {
+    curIdx = i;
+    dots.forEach(function (d, idx) { d.classList.toggle("act", idx === i); });
+    badge.textContent = ("0" + (i + 1)).slice(-2) + " / " + ("0" + slides.length).slice(-2);
+  }
+
+  if ("IntersectionObserver" in window) {
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (en) {
+        if (en.isIntersecting && en.intersectionRatio >= 0.45) {
+          var idx = slides.indexOf(en.target);
+          if (idx >= 0) setActiveSlide(idx);
+        }
+      });
+    }, { threshold: [0.45] });
+    slides.forEach(function (sl) { io.observe(sl); });
+  }
+  setActiveSlide(0);
+
+  window.addEventListener("keydown", function (e) {
+    if (e.target && /INPUT|TEXTAREA|BUTTON/.test(e.target.tagName)) return;
+    if (e.key === "ArrowDown" || e.key === "PageDown" || e.key === " ") {
+      e.preventDefault();
+      slides[Math.min(slides.length - 1, curIdx + 1)].scrollIntoView({ behavior: "smooth" });
+    } else if (e.key === "ArrowUp" || e.key === "PageUp") {
+      e.preventDefault();
+      slides[Math.max(0, curIdx - 1)].scrollIntoView({ behavior: "smooth" });
+    }
+  });
+})();
+</script>
+</body>
+</html>
